@@ -30,7 +30,7 @@
   "author": "Sam Lynch",
   "license": "MIT",
   "peerDependencies": {
-    "pixi.js": "^8.1.1"
+    "pixi.js": "^8.14.3"
   },
   "dependencies": {
     "@capacitor-community/admob": "^5.3.1",
