@@ -8,7 +8,11 @@ import {
   SCALE_MODE,
   WebGLRenderer,
   Texture,
+  CubeTexture,
 } from "pixi.js";
+// Importing @pixi/3d registers its render pipes and its glTF / HDR / cubemap asset
+// parsers with Pixi, which has to happen before the renderer is created
+import { Scene3DSource, View3DOptions, setDracoDecoderPath } from "@pixi/3d";
 import { RenderManager } from "./RenderManager";
 import { PIXILoader } from "./Loaders/PIXILoader";
 import { TWhiskerConfig } from "../config/whiskerConfig";
@@ -35,6 +39,7 @@ import { FirebaseFeatures } from "./Types/FirebaseFeatures";
 import { PlayerDataSingleton } from "./PlayerDataSingleton";
 import { AdIDs } from "./Constants/AdIDs";
 import { LoaderType } from "./Loaders/LoaderType";
+import { IAssetDescriptor } from "./Loaders/AssetDescriptor";
 import { AdPlacements } from "./Types/AdPlacements";
 import isMobile from "is-mobile";
 import { JSONLoader } from "./Loaders/JSONLoader";
@@ -96,6 +101,8 @@ export class Engine {
   > = [];
   private _loadAssetsPromise: Promise<void>;
   private _adjustHeightForBannerAd: boolean = false;
+  private _view3dDefaults: View3DOptions = {};
+  private _defaultCameraType: "perspective" | "orthographic" = "perspective";
 
   constructor() {
     if ((window as unknown as { ENGINE: Engine }).ENGINE)
@@ -219,6 +226,64 @@ export class Engine {
     }
     console.warn("Failed to find texture %s", _key);
     return Texture.EMPTY;
+  }
+
+  /**
+   * Get a loaded glTF model from cache. The returned `Scene3DSource` is a shared
+   * template: build as many `Model3D`s (or `Model3DComponent`s) from it as you like,
+   * and they all share its geometry, materials and textures.
+   * @param _key
+   * @returns The model source, or null (with a warning) if it isn't loaded
+   */
+  public getModel(_key: string): Scene3DSource | null {
+    const asset = this.loader.get<unknown>(_key);
+    if (asset instanceof Scene3DSource) return asset;
+    console.warn("Failed to find model %s", _key);
+    return null;
+  }
+
+  /**
+   * @returns True if a glTF model is loaded under the key
+   */
+  public hasModel(_key: string): boolean {
+    return this.loader.get<unknown>(_key) instanceof Scene3DSource;
+  }
+
+  /**
+   * Get a loaded 3D environment (an `.hdr` panorama or `.cubemap`) from cache, for
+   * `view3d.environment` / `view3d.background` or `scene.setEnvironment3D`
+   * @param _key
+   * @returns The cube texture, or null (with a warning) if it isn't loaded
+   */
+  public getEnvironment(_key: string): CubeTexture | null {
+    const asset = this.loader.get<unknown>(_key);
+    if (asset instanceof CubeTexture) return asset;
+    console.warn("Failed to find environment %s", _key);
+    return null;
+  }
+
+  /**
+   * Unloads an asset loaded through Pixi (texture, model, environment) and destroys it,
+   * freeing its GPU memory. Unlike `unloadPIXIResource`, which only forgets the key,
+   * this breaks anything still using the asset, so remove those objects first.
+   * @param _key
+   */
+  public unloadAndDestroyAsset(_key: string): Promise<void> {
+    return this.loader.unloadAndDestroy(_key);
+  }
+
+  /**
+   * The engine config's defaults for each scene's 3D view
+   */
+  public getView3DDefaults(): View3DOptions {
+    return this._view3dDefaults;
+  }
+
+  /**
+   * The projection each scene's 3D camera starts with
+   */
+  public getDefaultCameraType(): "perspective" | "orthographic" {
+    return this._defaultCameraType;
   }
 
   /**
@@ -541,6 +606,9 @@ export class Engine {
     await this.inputManager.initialize();
     this._adjustHeightForBannerAd = _config.adjustHeightForBannerAd || false;
     this.pauseOnFocusLoss = _config.pauseOnFocusLoss || false;
+    this._view3dDefaults = _config.view3d || {};
+    this._defaultCameraType = _config.defaultCameraType || "perspective";
+    if (_config.dracoDecoder) setDracoDecoderPath(_config.dracoDecoder);
     this.setScaleMode(_config.scaleMode);
     if (_config.autoResize === "either" || _config.autoResize === "auto") {
       this.autoResize = _config.height > _config.width ? "height" : "width";
@@ -756,7 +824,7 @@ ${LogoAscii}
    * @param _onProgress (optional) Callback for loading progress
    */
   public loadAssets(
-    _assets: Array<{ key: string; path: string; type: LoaderType }>,
+    _assets: Array<IAssetDescriptor>,
     _onProgress?: (_prog: number) => void,
   ): Promise<void> {
     if (this._loadAssetsPromise) {
@@ -771,8 +839,15 @@ ${LogoAscii}
           if (!Object.prototype.hasOwnProperty.call(_assets, k)) continue;
           if (_assets[k]) {
             switch (_assets[k].type) {
+              // Models and environments load through Pixi's Assets as well (the 3D
+              // parsers register with it), so they share the PIXI loader and its progress
               case LoaderType.PIXI:
-                this.loader.add(_assets[k].key, `./assets/${_assets[k].path}`);
+              case LoaderType.MODEL:
+              case LoaderType.ENVIRONMENT:
+                this.loader.add(_assets[k].key, `./assets/${_assets[k].path}`, {
+                  data: _assets[k].data,
+                  parser: _assets[k].parser,
+                });
                 typeCount[LoaderType.PIXI] =
                   (typeCount[LoaderType.PIXI] || 0) + 1;
                 break;

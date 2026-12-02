@@ -1,7 +1,24 @@
 import { ILoaderReturnValue, Loader } from "./Loader";
-import { Assets, AssetsClass, Spritesheet, Texture } from "pixi.js";
+import {
+  Assets,
+  AssetsClass,
+  Spritesheet,
+  Texture,
+  UnresolvedAsset,
+} from "pixi.js";
 import { HelperFunctions } from "../HelperFunctions";
 import { ENGINE_DEBUG_MODE } from "../Constants/Constants";
+
+export interface IPIXILoaderAddOptions {
+  /**
+   * Extra data handed to the parser (e.g. `{ faceSize }` for `.hdr` environments)
+   */
+  data?: unknown;
+  /**
+   * Parser to use when the path's extension doesn't identify the format
+   */
+  parser?: string;
+}
 
 export class PIXILoader extends Loader<Texture> {
   private loader: AssetsClass;
@@ -28,12 +45,27 @@ export class PIXILoader extends Loader<Texture> {
     return Boolean(this._cache[_key]);
   }
 
-  public add(_key: string, _asset: string): void {
-    this.loader.add({
+  public add(
+    _key: string,
+    _asset: string,
+    _options?: IPIXILoaderAddOptions,
+  ): void {
+    const asset: UnresolvedAsset = {
       alias: _key,
       src: _asset,
-    });
-    this._currentQueue.push(_key);
+    };
+    if (_options?.data !== undefined) asset.data = _options.data;
+    if (_options?.parser) {
+      asset.parser = _options.parser as UnresolvedAsset["parser"];
+    }
+    // A state that preloads its assets asks for them again each time it is entered.
+    // Registering the same key and path twice only makes Pixi warn, so skip it; the
+    // load below then resolves straight from Pixi's cache.
+    const resolver = this.loader.resolver;
+    const alreadyRegistered =
+      resolver.hasKey(_key) && resolver.resolve(_key).src === _asset;
+    if (!alreadyRegistered) this.loader.add(asset);
+    if (this._currentQueue.indexOf(_key) === -1) this._currentQueue.push(_key);
   }
 
   // public addPreprocessFunction(
@@ -50,6 +82,16 @@ export class PIXILoader extends Loader<Texture> {
 
   public unload(_key: string): void {
     if (this._cache[_key]) this._cache[_key] = undefined;
+  }
+
+  /**
+   * Removes an asset from the cache and also destroys it through Pixi's `Assets`,
+   * freeing its GPU memory. For a model this destroys its geometry, materials and
+   * textures, so make sure nothing in the scene still uses it.
+   */
+  public async unloadAndDestroy(_key: string): Promise<void> {
+    this.unload(_key);
+    await this.loader.unload(_key);
   }
 
   async load(

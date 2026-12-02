@@ -82,6 +82,7 @@ export class RenderManager {
       // Keep the canvas CSS size equal to the stage size (1 stage unit = 1 CSS pixel),
       // so the resolution only affects sharpness, never on-screen size
       autoDensity: true,
+      ..._config.rendererOptions,
     };
     // DOMAdapter.set(WebWorkerAdapter);
     this.renderer2d = await autoDetectRenderer(settings)

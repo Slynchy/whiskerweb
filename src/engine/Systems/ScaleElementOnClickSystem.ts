@@ -42,7 +42,7 @@ export class ScaleElementOnClickSystem extends System {
                 return true;
             }
         );
-        _component["scaleAnim"].promise.then(() => _component["scaleAnim"] = null);
+        _component["scaleAnim"].promise.then((): void => { _component["scaleAnim"] = null; });
     }
 
     private static async onPointerUp(_component: ScaleElementOnClickComponent): Promise<void> {

@@ -104,7 +104,7 @@ class FirebaseModule {
                 userToken: _userToken,
                 progress: _progress,
             })
-                .catch((err) => {
+                .catch((err): null => {
                     console.error(err);
                     return null;
                 });
@@ -133,7 +133,7 @@ class FirebaseModule {
         let tokenResult: HttpsCallableResult;
         if (createFBToken) {
             tokenResult = await createFBToken({signature: signature, userId: userId})
-                .catch((err) => {
+                .catch((err): null => {
                     console.error(err);
                     return null;
                 });
@@ -167,7 +167,7 @@ class FirebaseModule {
 
         const credentials
             = await signInWithCustomToken(this._auth, token)
-            .catch((err) => {
+            .catch((err): null => {
                 console.error(err);
                 return null;
             });
@@ -205,7 +205,7 @@ class FirebaseModule {
             signature: userId,
             userId: signature,
         })
-            .catch((err) => {
+            .catch((err): null => {
                 console.error(err);
                 return null;
             });

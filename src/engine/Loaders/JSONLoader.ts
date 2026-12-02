@@ -66,7 +66,7 @@ export class JSONLoader extends Loader<object> {
             return {
                 key: e.key,
                 success: false,
-                result: null,
+                result: null as object,
             };
         });
 

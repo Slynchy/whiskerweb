@@ -5,7 +5,9 @@
     "outDir": "dist",
     "baseUrl": "./src",
     "noImplicitAny": true,
-    "moduleResolution": "node",
+    // "bundler" reads package "exports" maps, which @pixi/3d/extras needs
+    "module": "esnext",
+    "moduleResolution": "bundler",
     "target": "es6",
     "esModuleInterop": true,
     "allowJs": true,
