@@ -5,6 +5,27 @@ interface ISteppable {
   stepChildren?: boolean;
 }
 
+/**
+ * Options for a scene's 3D view: everything `View3D` accepts, plus whiskerweb's own
+ */
+export interface IView3DLayerOptions extends View3DOptions {
+  /**
+   * Upper limit on the resolution the 3D scene is drawn at, in texels per CSS pixel.
+   *
+   * 3D cost grows with the number of pixels shaded, and phones have very dense screens
+   * (a devicePixelRatio of 2.5 to 3.5 is common), so drawing 3D at the full screen
+   * resolution is rarely worth what it costs. With a limit of 1.5, a phone with a
+   * devicePixelRatio of 3 shades a quarter of the pixels, while a desktop monitor with a
+   * ratio of 1 is unaffected. 2D objects over the view (HUD, text) are not affected and
+   * stay as sharp as the renderer.
+   *
+   * Unlike `resolution`, which is a fixed value, this follows the renderer: the scene is
+   * drawn at the renderer's resolution until that exceeds the limit. Leave it out for no
+   * limit. When set, it takes precedence over `resolution`.
+   */
+  maxResolution?: number;
+}
+
 const layersByView: WeakMap<View3D, Scene3DLayer> = new WeakMap();
 
 /**
@@ -31,14 +52,17 @@ export class Scene3DLayer {
   public readonly defaultCamera: Camera3D;
 
   private _destroyed: boolean = false;
+  private _maxResolution: number;
   // Reused between frames so stepping allocates nothing
   private readonly _stepStack: Container3D[] = [];
 
-  constructor(options?: View3DOptions) {
+  constructor(options?: IView3DLayerOptions) {
+    const { maxResolution, ...viewOptions } = options || {};
+    this._maxResolution = maxResolution > 0 ? maxResolution : Infinity;
     this.view = new View3D({
       autoResize: true,
       label: "View3D",
-      ...options,
+      ...viewOptions,
     });
     this.defaultCamera = this.view.camera;
     this.content = new Container3D({ label: "Stage3D" });
@@ -48,6 +72,7 @@ export class Scene3DLayer {
       this._destroyed = true;
       this._stepStack.length = 0;
     });
+    this.syncResolution();
   }
 
   /**
@@ -59,6 +84,39 @@ export class Scene3DLayer {
 
   public get destroyed(): boolean {
     return this._destroyed || this.view.destroyed;
+  }
+
+  /**
+   * Upper limit on the resolution the 3D scene is drawn at, in texels per CSS pixel;
+   * `Infinity` for no limit. See `IView3DLayerOptions.maxResolution`.
+   */
+  public get maxResolution(): number {
+    return this._maxResolution;
+  }
+
+  public set maxResolution(_val: number) {
+    const hadLimit = this._maxResolution !== Infinity;
+    this._maxResolution = _val > 0 ? _val : Infinity;
+    if (this._maxResolution === Infinity) {
+      // Hand the resolution back to the renderer, but only if it was ours to manage
+      if (hadLimit && !this.destroyed) this.view.resolution = "inherit";
+      return;
+    }
+    this.syncResolution();
+  }
+
+  /**
+   * Applies `maxResolution` against the renderer's current resolution. Checked every
+   * step, because the renderer's resolution follows `devicePixelRatio`, which changes
+   * with browser zoom or when the window moves to another monitor.
+   */
+  public syncResolution(): void {
+    if (this._maxResolution === Infinity || this.destroyed) return;
+    const renderer = ENGINE.getRenderManager().getRenderer();
+    if (!renderer) return;
+    const target =
+      renderer.resolution > this._maxResolution ? this._maxResolution : "inherit";
+    if (this.view.resolution !== target) this.view.resolution = target;
   }
 
   /**
@@ -77,6 +135,7 @@ export class Scene3DLayer {
    */
   public step(_dt: number): void {
     if (this.destroyed) return;
+    this.syncResolution();
     const stack = this._stepStack;
     stack.length = 0;
     stack.push(this.view.root);

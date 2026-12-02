@@ -12,9 +12,8 @@ import {
     Container3D,
     Hemisphere,
     View3D,
-    View3DOptions,
 } from "@pixi/3d";
-import { Scene3DLayer } from "./Scene3DLayer";
+import { IView3DLayerOptions, Scene3DLayer } from "./Scene3DLayer";
 
 export class Scene {
     public stage: Container;
@@ -131,11 +130,11 @@ export class Scene {
 
     /**
      * Creates the scene's 3D view with specific options (environment, shadow quality,
-     * tone mapping, fog, ...). They are merged over the engine config's `view3d`
+     * tone mapping, fog, `maxResolution`, ...). They are merged over the engine config's `view3d`
      * defaults. Call it before anything else touches the 3D view; once the view exists,
      * set properties on `scene.view3d` instead.
      */
-    public createView3D(_options?: View3DOptions): View3D {
+    public createView3D(_options?: IView3DLayerOptions): View3D {
         if (this.hasView3D()) {
             console.warn(
                 "Scene already has a View3D; set properties on scene.view3d instead"

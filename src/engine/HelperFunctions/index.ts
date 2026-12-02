@@ -19,6 +19,7 @@ export { getScreenSpacePosition } from "./getScreenSpacePosition";
 export { getRelativePosition } from "./getRelativePosition";
 export { getSeededRandomFromString } from "./getSeededRandomFromString";
 export { getSupportedAudioFormat } from "./getSupportedAudioExtension";
+export { isMobile } from "./isMobile";
 export { isTouchDevice } from "./isTouchDevice";
 export { isVisibleInHierarchy} from "./isVisibleInHierarchy";
 export { isWebPSupported } from "./isWebPSupported";

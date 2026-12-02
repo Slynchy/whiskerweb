@@ -1,6 +1,6 @@
 import { IData } from "../engine/Types/IData";
 import { AutoDetectOptions, SCALE_MODE } from "pixi.js";
-import { View3DOptions } from "@pixi/3d";
+import { IView3DLayerOptions } from "../engine/Scene3DLayer";
 import { Component } from "../engine/Component";
 import { IAssetDescriptor } from "../engine/Loaders/AssetDescriptor";
 import { PlatformSDK } from "../engine/PlatformSDKs/PlatformSDK";
@@ -27,10 +27,10 @@ export type TWhiskerConfig = {
   defaultCameraType?: "perspective" | "orthographic";
   /**
    * Defaults for every scene's 3D view: `shadowQuality`, `toneMapping`, `exposure`,
-   * `environment`, `background`, `fog`, `resolution`, ... A scene can override them with
-   * `scene.createView3D(options)`.
+   * `environment`, `background`, `fog`, `maxResolution`, ... A scene can override them
+   * with `scene.createView3D(options)`.
    */
-  view3d?: View3DOptions;
+  view3d?: IView3DLayerOptions;
   /**
    * Where the Draco mesh decoder is fetched from, to self-host it. Only used when a
    * loaded glTF model is Draco-compressed; defaults to Google's hosted build.
@@ -43,6 +43,14 @@ export type TWhiskerConfig = {
    */
   rendererOptions?: Partial<AutoDetectOptions>;
   devicePixelRatio: number;
+  /**
+   * Upper limit on the resolution the canvas is rendered at, as a multiple of its CSS
+   * size. The canvas normally follows the screen's `devicePixelRatio`, which on phones
+   * is often 2.5 to 3.5; capping it at 2 roughly halves the pixels to fill there for
+   * little visible difference. Leave it out for no limit. To lower only the 3D scene
+   * and keep 2D at full sharpness, use `view3d.maxResolution` instead (or as well).
+   */
+  maxDevicePixelRatio?: number;
   autoResize: "auto" | "either" | "width" | "height" | "none"; // "auto" behaves the same as "either"
   // maintainResolution: boolean; // if true, continue using config resolution even if canvas size changes
   gamePlatform: "offline" | "capacitor" | (new () => PlatformSDK); // or a custom PlatformSDK subclass

@@ -4,7 +4,7 @@ export { Engine } from "./engine/Engine";
 export { GameObject } from "./engine/GameObject";
 export { GameObject3D, IGameObject3DOptions } from "./engine/GameObject3D";
 export { Component3D } from "./engine/Component3D";
-export { Scene3DLayer } from "./engine/Scene3DLayer";
+export { Scene3DLayer, IView3DLayerOptions } from "./engine/Scene3DLayer";
 export { Loader } from "./engine/Loaders/Loader";
 export { PIXILoader } from "./engine/Loaders/PIXILoader";
 export { Scene } from "./engine/Scene";

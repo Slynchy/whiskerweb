@@ -12,8 +12,9 @@ import {
 } from "pixi.js";
 // Importing @pixi/3d registers its render pipes and its glTF / HDR / cubemap asset
 // parsers with Pixi, which has to happen before the renderer is created
-import { Scene3DSource, View3DOptions, setDracoDecoderPath } from "@pixi/3d";
+import { Scene3DSource, setDracoDecoderPath } from "@pixi/3d";
 import { RenderManager } from "./RenderManager";
+import { IView3DLayerOptions } from "./Scene3DLayer";
 import { PIXILoader } from "./Loaders/PIXILoader";
 import { TWhiskerConfig } from "../config/whiskerConfig";
 import {
@@ -101,7 +102,8 @@ export class Engine {
   > = [];
   private _loadAssetsPromise: Promise<void>;
   private _adjustHeightForBannerAd: boolean = false;
-  private _view3dDefaults: View3DOptions = {};
+  private _view3dDefaults: IView3DLayerOptions = {};
+  private _maxDevicePixelRatio: number = Infinity;
   private _defaultCameraType: "perspective" | "orthographic" = "perspective";
 
   constructor() {
@@ -275,8 +277,26 @@ export class Engine {
   /**
    * The engine config's defaults for each scene's 3D view
    */
-  public getView3DDefaults(): View3DOptions {
+  public getView3DDefaults(): IView3DLayerOptions {
     return this._view3dDefaults;
+  }
+
+  /**
+   * Upper limit on the resolution the canvas is rendered at, as a multiple of its CSS
+   * size; `Infinity` for no limit (the full `devicePixelRatio`)
+   */
+  public get maxDevicePixelRatio(): number {
+    return this._maxDevicePixelRatio;
+  }
+
+  /**
+   * Changes the resolution limit and applies it straight away, e.g. from a graphics
+   * settings menu. Pass 0 or `Infinity` to remove the limit.
+   * @param _val
+   */
+  public setMaxDevicePixelRatio(_val: number): void {
+    this._maxDevicePixelRatio = _val > 0 ? _val : Infinity;
+    this.onResize();
   }
 
   /**
@@ -607,6 +627,8 @@ export class Engine {
     this._adjustHeightForBannerAd = _config.adjustHeightForBannerAd || false;
     this.pauseOnFocusLoss = _config.pauseOnFocusLoss || false;
     this._view3dDefaults = _config.view3d || {};
+    this._maxDevicePixelRatio =
+      _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity;
     this._defaultCameraType = _config.defaultCameraType || "perspective";
     if (_config.dracoDecoder) setDracoDecoderPath(_config.dracoDecoder);
     this.setScaleMode(_config.scaleMode);

@@ -69,13 +69,28 @@ export class RenderManager {
     document.body.style.backgroundRepeat = "no-repeat";
     document.body.style.backgroundSize = "100% 100%";
 
+    if (!document.querySelector('meta[name="viewport"]')) {
+      // Without it a phone lays the page out about 980px wide, and the canvas is then
+      // rendered at that width times devicePixelRatio: several times more pixels than
+      // the screen has, with everything drawn tiny
+      console.warn(
+        "whiskerweb: this page has no viewport meta tag, so phones will render it at " +
+          "several times their screen resolution. Add " +
+          '<meta name="viewport" content="width=device-width, initial-scale=1.0"> ' +
+          "to the page's <head>.",
+      );
+    }
+
     const settings: Partial<AutoDetectOptions> = {
       preference: _config.renderType || "webgpu",
       // canvas: this.canvasElement,
       backgroundAlpha: _config.backgroundAlpha,
       antialias: _config.antialias,
       backgroundColor: _config.backgroundColor,
-      resolution: _config.devicePixelRatio || 1,
+      resolution: Math.min(
+        _config.devicePixelRatio || 1,
+        _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity,
+      ),
       roundPixels: _config.roundPixels || false,
       width: _config.width,
       height: _config.height,
@@ -140,7 +155,12 @@ export class RenderManager {
     // The stage is sized in CSS pixels so objects look the same size at any devicePixelRatio;
     // the canvas backing store is rendered at devicePixelRatio, so higher DPR = sharper, not bigger.
     // Reading the live value keeps it sharp after browser zoom or moving to another monitor.
-    const resolution = window.devicePixelRatio || 1;
+    // The config's maxDevicePixelRatio caps it, since very dense phone screens cost far more
+    // to fill than the extra sharpness is worth.
+    const resolution = Math.min(
+      window.devicePixelRatio || 1,
+      _engine["_maxDevicePixelRatio"] || Infinity,
+    );
     AbstractRenderer.defaultOptions.resolution = resolution;
     _renderer.resize(_w, _h, resolution);
 
