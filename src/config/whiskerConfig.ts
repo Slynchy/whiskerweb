@@ -42,15 +42,33 @@ export type TWhiskerConfig = {
    * needs on WebGL to refract the 2D drawn behind it)
    */
   rendererOptions?: Partial<AutoDetectOptions>;
-  devicePixelRatio: number;
   /**
-   * Upper limit on the resolution the canvas is rendered at, as a multiple of its CSS
-   * size. The canvas normally follows the screen's `devicePixelRatio`, which on phones
-   * is often 2.5 to 3.5; capping it at 2 roughly halves the pixels to fill there for
-   * little visible difference. Leave it out for no limit. To lower only the 3D scene
-   * and keep 2D at full sharpness, use `view3d.maxResolution` instead (or as well).
+   * The resolution the canvas is rendered at, as a multiple of its CSS size:
+   * - `"auto"` (the default): the screen's `devicePixelRatio`, limited by
+   *   `maxDevicePixelRatio`. It is re-read whenever the canvas resizes, so it stays
+   *   right after browser zoom or a move to another monitor.
+   * - a number: exactly that on every screen, e.g. 1 for the cheapest rendering.
+   *
+   * It changes sharpness and cost only; positions and sizes are always in CSS pixels.
+   * Change it at runtime with `ENGINE.setResolution()`.
+   */
+  resolution?: number | "auto";
+  /**
+   * Upper limit on the canvas resolution when `resolution` is "auto". Phone screens
+   * often have a `devicePixelRatio` of 2.5 to 3.5; capping it at 2 roughly halves the
+   * pixels to fill there for little visible difference. Leave it out for no limit. To
+   * lower only the 3D scene and keep 2D at full sharpness, use `view3d.maxResolution`
+   * instead (or as well).
    */
   maxDevicePixelRatio?: number;
+  /**
+   * @deprecated No longer needed: the engine reads the screen's `devicePixelRatio`
+   * itself. Use `resolution` for a fixed value, or `maxDevicePixelRatio` for a limit.
+   * Still accepted so existing configs keep working, but all it does is set the
+   * resolution the renderer starts with, which the first resize replaces unless
+   * `autoResize` is "none".
+   */
+  devicePixelRatio?: number;
   autoResize: "auto" | "either" | "width" | "height" | "none"; // "auto" behaves the same as "either"
   // maintainResolution: boolean; // if true, continue using config resolution even if canvas size changes
   gamePlatform: "offline" | "capacitor" | (new () => PlatformSDK); // or a custom PlatformSDK subclass

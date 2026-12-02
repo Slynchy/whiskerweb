@@ -104,6 +104,7 @@ export class Engine {
   private _adjustHeightForBannerAd: boolean = false;
   private _view3dDefaults: IView3DLayerOptions = {};
   private _maxDevicePixelRatio: number = Infinity;
+  private _resolution: number | "auto" = "auto";
   private _defaultCameraType: "perspective" | "orthographic" = "perspective";
 
   constructor() {
@@ -282,8 +283,27 @@ export class Engine {
   }
 
   /**
-   * Upper limit on the resolution the canvas is rendered at, as a multiple of its CSS
-   * size; `Infinity` for no limit (the full `devicePixelRatio`)
+   * The canvas resolution setting: "auto" (follow the screen's `devicePixelRatio`, up
+   * to `maxDevicePixelRatio`) or a fixed number. For the value actually in use, see
+   * `getTargetResolution()`.
+   */
+  public get resolution(): number | "auto" {
+    return this._resolution;
+  }
+
+  /**
+   * Changes the canvas resolution and applies it straight away, e.g. from a graphics
+   * settings menu. The canvas keeps its size; only its sharpness (and cost) changes.
+   * @param _val A multiple of the canvas's CSS size, or "auto" to follow the screen
+   */
+  public setResolution(_val: number | "auto"): void {
+    this._resolution = typeof _val === "number" && _val > 0 ? _val : "auto";
+    this.applyResolution();
+  }
+
+  /**
+   * Upper limit on the canvas resolution while `resolution` is "auto"; `Infinity` for
+   * no limit (the screen's full `devicePixelRatio`)
    */
   public get maxDevicePixelRatio(): number {
     return this._maxDevicePixelRatio;
@@ -296,7 +316,30 @@ export class Engine {
    */
   public setMaxDevicePixelRatio(_val: number): void {
     this._maxDevicePixelRatio = _val > 0 ? _val : Infinity;
-    this.onResize();
+    this.applyResolution();
+  }
+
+  /**
+   * The resolution the canvas should be rendered at right now: the fixed `resolution`
+   * if one is set, otherwise the screen's current `devicePixelRatio` limited by
+   * `maxDevicePixelRatio`
+   */
+  public getTargetResolution(): number {
+    if (typeof this._resolution === "number") return this._resolution;
+    return Math.min(window.devicePixelRatio || 1, this._maxDevicePixelRatio);
+  }
+
+  /**
+   * Re-applies the resolution at the canvas's current size, so it also works when the
+   * canvas isn't following the window (`autoResize: "none"`)
+   */
+  private applyResolution(): void {
+    if (!this.renderManager.getRenderer()) return;
+    this.resizeRenderer(
+      this.renderManager.width,
+      this.renderManager.height,
+      this.autoResize,
+    );
   }
 
   /**
@@ -629,6 +672,10 @@ export class Engine {
     this._view3dDefaults = _config.view3d || {};
     this._maxDevicePixelRatio =
       _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity;
+    this._resolution =
+      typeof _config.resolution === "number" && _config.resolution > 0
+        ? _config.resolution
+        : "auto";
     this._defaultCameraType = _config.defaultCameraType || "perspective";
     if (_config.dracoDecoder) setDracoDecoderPath(_config.dracoDecoder);
     this.setScaleMode(_config.scaleMode);

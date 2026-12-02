@@ -140,14 +140,14 @@ class My3DState extends State {
 
 On the scene: `scene.view3d` (the `View3D`, for tone mapping, fog, shadow quality and post-processing `passes`), `scene.stage3d` (the root for 3D content), `scene.camera3d`, `scene.createView3D(options)`, `scene.setEnvironment3D()`, `scene.hasView3D()` and `scene.destroyView3D()`.
 
-On the engine: `getModel(key)`, `hasModel(key)`, `getEnvironment(key)`, `unloadAndDestroyAsset(key)` and `setMaxDevicePixelRatio(value)`. The config accepts `view3d` (defaults for every scene's view), `maxDevicePixelRatio`, `defaultCameraType`, `dracoDecoder` (to self-host the Draco decoder) and `rendererOptions`.
+On the engine: `getModel(key)`, `hasModel(key)`, `getEnvironment(key)`, `unloadAndDestroyAsset(key)`, `setResolution(value)` and `setMaxDevicePixelRatio(value)`. The config accepts `view3d` (defaults for every scene's view), `resolution`, `maxDevicePixelRatio`, `defaultCameraType`, `dracoDecoder` (to self-host the Draco decoder) and `rendererOptions`.
 
 ### Running well on phones
 
 3D cost is mostly the number of pixels shaded, and phone screens are very dense (a `devicePixelRatio` of 2.5 to 3.5 is common) while their GPUs are modest. Three things keep that under control:
 
 - **Give the page a viewport meta tag**: `<meta name="viewport" content="width=device-width, initial-scale=1.0">`. Without one a phone lays the page out about 980px wide, and the game then renders at several times the screen's real resolution. The engine warns in the console when the tag is missing.
-- **Cap the canvas resolution** with the config's `maxDevicePixelRatio` (2 is a good value). This affects 2D and 3D alike.
+- **Cap the canvas resolution** with the config's `maxDevicePixelRatio` (2 is a good value). This affects 2D and 3D alike. By default the canvas follows the screen's `devicePixelRatio`, which the engine reads itself (the config's old `devicePixelRatio` field is deprecated and no longer needed); set `resolution` to a number instead for a fixed value on every screen.
 - **Cap the 3D resolution separately** with `maxResolution`, in the config's `view3d` or in `scene.createView3D({ maxResolution: 1.5 })`. The 3D scene is drawn at no more than that many texels per CSS pixel and scaled up, while 2D drawn over it (HUD, text) stays at the canvas's full sharpness. It can be changed at runtime through `scene.layer3d.maxResolution`.
 
 `Helpers.isMobile()` tells you when you are on a phone or tablet, for choosing lighter settings: after resolution, the next most expensive things are post-processing effects such as bloom, then shadows (`shadowQuality`, the number of `cascades`, and how many objects cast them).

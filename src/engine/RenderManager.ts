@@ -87,10 +87,7 @@ export class RenderManager {
       backgroundAlpha: _config.backgroundAlpha,
       antialias: _config.antialias,
       backgroundColor: _config.backgroundColor,
-      resolution: Math.min(
-        _config.devicePixelRatio || 1,
-        _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity,
-      ),
+      resolution: RenderManager.initialResolution(_config),
       roundPixels: _config.roundPixels || false,
       width: _config.width,
       height: _config.height,
@@ -146,6 +143,25 @@ export class RenderManager {
     return this.renderer2d.screen.height;
   }
 
+  /**
+   * The resolution to create the renderer at. Normally the same value every later
+   * resize works out (see `Engine.getTargetResolution`); the deprecated
+   * `devicePixelRatio` config field, when given, stands in for the screen's value here
+   * only, which is all it ever did.
+   */
+  private static initialResolution(_config: TWhiskerConfig): number {
+    if (typeof _config.resolution === "number" && _config.resolution > 0) {
+      return _config.resolution;
+    }
+    const screen =
+      _config.devicePixelRatio > 0
+        ? _config.devicePixelRatio
+        : window.devicePixelRatio || 1;
+    const max =
+      _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity;
+    return Math.min(screen, max);
+  }
+
   public static configureRenderer2d(
     _w: number,
     _h: number,
@@ -153,14 +169,10 @@ export class RenderManager {
     _renderer: Renderer,
   ): void {
     // The stage is sized in CSS pixels so objects look the same size at any devicePixelRatio;
-    // the canvas backing store is rendered at devicePixelRatio, so higher DPR = sharper, not bigger.
-    // Reading the live value keeps it sharp after browser zoom or moving to another monitor.
-    // The config's maxDevicePixelRatio caps it, since very dense phone screens cost far more
-    // to fill than the extra sharpness is worth.
-    const resolution = Math.min(
-      window.devicePixelRatio || 1,
-      _engine["_maxDevicePixelRatio"] || Infinity,
-    );
+    // the canvas backing store is rendered at the engine's resolution, so higher = sharper, not bigger.
+    // By default that is the live devicePixelRatio (so it stays sharp after browser zoom or moving
+    // to another monitor), capped by maxDevicePixelRatio; a fixed `resolution` overrides both.
+    const resolution = _engine.getTargetResolution();
     AbstractRenderer.defaultOptions.resolution = resolution;
     _renderer.resize(_w, _h, resolution);
 
