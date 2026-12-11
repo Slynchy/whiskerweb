@@ -103,6 +103,12 @@ export class GameObject3D extends Container3D {
     return [...this.components];
   }
 
+  /** Takes a component out of `Component.instances`, the list of attached components */
+  private static forgetInstance(_component: Component3D): void {
+    const index = Component.instances.indexOf(_component);
+    if (index !== -1) Component.instances.splice(index, 1);
+  }
+
   public addComponent(_component: Component3D): void {
     if (this.hasComponent(_component)) {
       throw new Error(
@@ -110,6 +116,7 @@ export class GameObject3D extends Container3D {
       );
     }
     this.components.push(_component);
+    Component.instances.push(_component);
     _component.parent = this;
     _component.getSystem().onAwake(_component);
     _component.onAttach();
@@ -130,6 +137,7 @@ export class GameObject3D extends Container3D {
       if (current === _component || current.constructor === _component) {
         current.onDetach();
         this.components.splice(i, 1);
+        GameObject3D.forgetInstance(current);
         this.fireEvent("_onRemoveComponent", current);
         return;
       }
@@ -221,6 +229,7 @@ export class GameObject3D extends Container3D {
     const components = this.components;
     this.components = [];
     for (const comp of components) {
+      GameObject3D.forgetInstance(comp);
       comp.getSystem().destroy(comp);
     }
     this._onAddComponent = {};

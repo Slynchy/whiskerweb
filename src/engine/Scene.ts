@@ -31,7 +31,7 @@ export class Scene {
             this.stage3d.addChild(obj);
             return;
         }
-        if (!this.stage) this.createStage();
+        if (!this.stage || this.stage.destroyed) this.createStage();
         try {
             HelperFunctions.addToStage(this.stage, obj);
         } catch (err) {
@@ -56,34 +56,31 @@ export class Scene {
     }
 
     public destroyAllObjects(): void {
-        this.stage.parent?.removeChild(this.stage);
-        // Destroying the stage destroys the 3D view (a child of it) and its scene too
-        this.stage.destroy({
-            children: true
-        });
-        this._layer3d = null;
-        this.stage = new Container();
-        this.removeAllObjects();
+        this.removeAllObjects(true);
     }
 
     /**
      * Removes every 2D object from the stage and every 3D object from the 3D stage.
      * The 3D view itself stays, along with its camera.
+     * @param _destroy Also destroy them (and their children)
      */
     public removeAllObjects(_destroy?: boolean): void {
         const view = this.hasView3D() ? this._layer3d.view : null;
         for (let i = this.stage.children.length - 1; i >= 0; i--) {
             const child = this.stage.children[i];
-            if (child !== view) this.stage.removeChild(child);
+            if (child === view) continue;
+            this.stage.removeChild(child);
+            if (_destroy) child.destroy({ children: true });
         }
         if (view) this._layer3d.clear(Boolean(_destroy));
     }
 
     /**
-     * Called when adding the scene to the engine
+     * Called when adding the scene to the engine.
+     * A scene whose stage was destroyed (its state was left earlier) gets a fresh one.
      */
     public onApply(_engine: Engine): void {
-        if (!this.stage) this.createStage();
+        if (!this.stage || this.stage.destroyed) this.createStage();
         _engine["getStage"]().addChild(this.stage);
     }
 
@@ -95,19 +92,22 @@ export class Scene {
     }
 
     public onStep(_engine: Engine): void {
-        const update = (e: GameObject | DisplayObject) => {
-            if (e instanceof GameObject || e instanceof Container) {
-                // @ts-ignore
-                if (e.onStep) {
-                    // @ts-ignore
-                    e.onStep(_engine.deltaTime);
-                }
-                e.children.forEach((e) => update(e));
-            }
-        };
-        this.stage.children.forEach((e) => update(e));
+        this.stage.children.forEach((e) => Scene.stepObject(e, _engine.deltaTime));
         // The 3D scene is stepped in seconds
         if (this.hasView3D()) this._layer3d.step(_engine.deltaSeconds);
+    }
+
+    /**
+     * Calls `onStep(dt)` on the object, if it has one, and then on all of its descendants
+     */
+    public static stepObject(_obj: GameObject | DisplayObject, _dt: number): void {
+        if (!(_obj instanceof Container)) return;
+        // @ts-ignore
+        if (_obj.onStep) {
+            // @ts-ignore
+            _obj.onStep(_dt);
+        }
+        _obj.children.forEach((e) => Scene.stepObject(e, _dt));
     }
 
     public getStage(): Container {
@@ -142,7 +142,7 @@ export class Scene {
             );
             return this._layer3d.view;
         }
-        if (!this.stage) this.createStage();
+        if (!this.stage || this.stage.destroyed) this.createStage();
         const layer = (this._layer3d = new Scene3DLayer({
             ...ENGINE.getView3DDefaults(),
             ..._options,

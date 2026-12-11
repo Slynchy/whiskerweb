@@ -95,14 +95,21 @@ const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
 /**
  * Resolves "whiskerweb" to the framework's TypeScript source, so it is compiled as part
- * of the game. Deep imports written against the built package
- * ("whiskerweb/dist/engine/...") are pointed at the matching source file.
+ * of the game. Its optional entry points ("whiskerweb/firebase", "whiskerweb/capacitor",
+ * "whiskerweb/gameanalytics", "whiskerweb/filters") and deep imports written against the
+ * built package ("whiskerweb/dist/engine/...") are pointed at the matching source file.
  */
 function frameworkSource(framework) {
   return {
     name: "whiskerweb-source",
     setup(build) {
       build.onResolve({ filter: /^whiskerweb$/ }, () => ({ path: framework.entry }));
+      build.onResolve({ filter: /^whiskerweb\/[\w-]+$/ }, (args) =>
+        build.resolve("./" + args.path.slice("whiskerweb/".length), {
+          resolveDir: framework.src,
+          kind: args.kind,
+        }),
+      );
       build.onResolve({ filter: /^whiskerweb\/dist\// }, (args) =>
         build.resolve("./" + args.path.slice("whiskerweb/dist/".length), {
           resolveDir: framework.src,
@@ -461,8 +468,18 @@ function createProject(settings) {
         await build(singleFile);
       }
     } catch (err) {
-      // esbuild has printed its own errors already
-      if (!(err && Array.isArray(err.errors))) console.error(`\n  ${(err && err.message) || err}\n`);
+      if (err && Array.isArray(err.errors)) {
+        // esbuild has printed the errors it found itself, but not the ones a plugin
+        // reports once the build has ended (the trim checks)
+        const late = err.errors.filter((error) => error.pluginName === "whiskerweb-trim");
+        if (late.length > 0) {
+          console.error(
+            esbuild().formatMessagesSync(late, { kind: "error", color: false }).join(""),
+          );
+        }
+      } else {
+        console.error(`\n  ${(err && err.message) || err}\n`);
+      }
       process.exit(1);
     }
   }

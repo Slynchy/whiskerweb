@@ -18,14 +18,19 @@ import { Scene3DSource, setDracoDecoderPath } from "@pixi/3d";
 import { RenderManager } from "./RenderManager";
 import { IView3DLayerOptions } from "./Scene3DLayer";
 import { PIXILoader } from "./Loaders/PIXILoader";
-import { TWhiskerConfig } from "../config/whiskerConfig";
 import {
-  __WWVERSION,
+  resolveWhiskerConfig,
+  TResolvedWhiskerConfig,
+  TWhiskerConfig,
+} from "../config/whiskerConfig";
+import {
   ENGINE_DEBUG_MODE,
   LOADTIME_DEBUG_MODE,
 } from "./Constants/Constants";
+import { __WWVERSION } from "./Constants/Version";
 import { ENGINE_ERROR } from "./ErrorCodes/EngineErrorCodes";
-import * as TWEEN from "@tweenjs/tween.js";
+import { Group, Tween } from "@tweenjs/tween.js";
+import { tweenGroup, updateTweens } from "./TweenGroup";
 import { PlatformSDK } from "./PlatformSDKs/PlatformSDK";
 import { DummySDK } from "./PlatformSDKs/DummySDK";
 import { SaveHandler } from "./Savers/SaveHandler";
@@ -37,7 +42,6 @@ import { LoadtimeMeasurer } from "./Debug/LoadtimeMeasurer";
 import { GameObject } from "./GameObject";
 import { HelperFunctions } from "./HelperFunctions";
 import { PlayerDataSingleton } from "./PlayerDataSingleton";
-import { AdIDs } from "./Constants/AdIDs";
 import { LoaderType } from "./Loaders/LoaderType";
 import { IAssetDescriptor } from "./Loaders/AssetDescriptor";
 import {
@@ -46,14 +50,14 @@ import {
   parserForEmbeddedAsset,
   resolveEmbeddedFile,
 } from "./Loaders/EmbeddedAsset";
-import { AdPlacements } from "./Types/AdPlacements";
 import isMobile from "is-mobile";
 import { JSONLoader } from "./Loaders/JSONLoader";
 import { WASMLoader } from "./Loaders/WASMLoader";
 import { LogoAscii } from "../config/ascii";
+import { Scene } from "./Scene";
 import InputManager from "./InputManager";
 import { RenderStats } from "./Debug/RenderStats";
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const Stats = require("stats.js");
 
 /**
@@ -68,8 +72,6 @@ declare global {
   const ENGINE: Engine;
   // const _PAGE_START_TIME: number;
 }
-
-let _INITIAL_LOAD_TIME: number = -1;
 
 type TAutoResize = "either" | "width" | "height" | "none";
 
@@ -119,6 +121,9 @@ export class Engine {
   private _maxDevicePixelRatio: number = Infinity;
   private _resolution: number | "auto" = "auto";
   private _defaultCameraType: "perspective" | "orthographic" = "perspective";
+  private _pausedTweens: Tween[] = [];
+  private _paused: boolean = false;
+  private _config: TResolvedWhiskerConfig = resolveWhiskerConfig();
 
   constructor() {
     if ((window as unknown as { ENGINE: Engine }).ENGINE)
@@ -260,17 +265,20 @@ export class Engine {
    * @returns The texture, or `Texture.EMPTY` (with a warning) if it isn't loaded
    */
   public getTexture(_key: string, _sampling?: ITextureSampling): PIXITexture {
-    if (this.loader.has(_key)) {
-      const texture: PIXITexture = this.loader.get(_key);
+    const asset: unknown = this.loader.get(_key);
+    if (asset instanceof Texture) {
       if (_sampling) {
-        const style = texture.source.style;
+        const style = asset.source.style;
         if (_sampling.wrap) style.addressMode = _sampling.wrap;
         if (_sampling.filter) style.scaleMode = _sampling.filter;
         style.update();
       }
-      return texture;
+      return asset;
     }
-    console.warn("Failed to find texture %s", _key);
+    console.warn(
+      asset ? "%s is not a texture (is it a spritesheet?)" : "Failed to find texture %s",
+      _key,
+    );
     return Texture.EMPTY;
   }
 
@@ -416,13 +424,10 @@ export class Engine {
   }
 
   /**
-   * Adds somewhere for `logEvent` to report to, after start-up. Modules known from the
-   * start go in the config's `analytics` instead.
-   *
-   * (This replaces `initializeFirebaseAnalytics()`: call
-   * `ENGINE.addAnalytics(firebaseAnalytics())`.)
+   * Adds an analytics module after init (e.g. once the player has consented).
+   * Call `initializeAnalytics()` afterwards if the handler wasn't initialised yet.
    */
-  public addAnalytics(_module: BaseAnalytics): void {
+  public addAnalyticsModule(_module: BaseAnalytics): void {
     this.analyticsHandler.addModule(_module);
   }
 
@@ -444,44 +449,6 @@ export class Engine {
       return Promise.resolve(false);
     else {
       return this.platformSDK.requestHapticFeedbackAsync();
-    }
-  }
-
-  /**
-   * Tracks the initial load time of the game
-   * @deprecated Not currently working
-   */
-  public trackInitialLoadTime(): Promise<void> {
-    throw new Error("Not currently working");
-
-    if (_INITIAL_LOAD_TIME === -1) {
-      const done = () => {
-        _INITIAL_LOAD_TIME = Date.now(); // - _PAGE_START_TIME;
-        // this.logEvent(
-        //     "SHLoadTime",
-        //     _INITIAL_LOAD_TIME,
-        // );
-        console.log(`Loadtime was ` + _INITIAL_LOAD_TIME + `ms`);
-
-        // fixme: HACK!
-        if (this.platformSDK.isAdsSupported()) {
-          this.platformSDK
-            .showBannerAd(AdIDs[AdPlacements.BANNER])
-            .catch((err) => console.error(err));
-        }
-      };
-      this.platformSDK.setLoadingProgress(100);
-      return this.platformSDK
-        .startGame()
-        .then(() => done())
-        .catch(() => done());
-    } else {
-      if (this.platformSDK.isAdsSupported()) {
-        this.platformSDK
-          .showBannerAd(AdIDs[AdPlacements.BANNER])
-          .catch((err) => console.error(err));
-      }
-      return Promise.resolve();
     }
   }
 
@@ -533,12 +500,56 @@ export class Engine {
   }
 
   /**
-   * Unloads the current state and loads the specified state
+   * Unloads the current state and loads the specified state.
+   * With config `showLoadingScreenOnStateChange`, the loading screen is shown (at 0% progress) until the
+   * new state has awoken, and hidden then if `autoHideLoadingScreen` is set. It stays up if preload fails.
    * @param _newState
    * @param _params Parameters to pass to the new state
    */
   public changeState(_newState: State, _params?: unknown): Promise<void> {
-    return this.stateManager.setState(_newState, _params);
+    if (this._config.showLoadingScreenOnStateChange) {
+      this.showLoadingScreen();
+    }
+    return this.stateManager.setState(_newState, _params).then(() => {
+      // Skip if another changeState replaced this state while it was loading
+      if (
+        this._config.autoHideLoadingScreen &&
+        this.getActiveState() === _newState
+      ) {
+        this.hideLoadingScreen();
+      }
+    });
+  }
+
+  /**
+   * Shows the loading screen (if config `loadingScreenComponent` was set) above everything, at 0% progress
+   */
+  public showLoadingScreen(): void {
+    if (!this.loadingScreenObject) return;
+    this.setLoadingScreenProgress(0);
+    this.loadingScreenObject.visible = true;
+  }
+
+  public hideLoadingScreen(): void {
+    if (!this.loadingScreenObject) return;
+    this.loadingScreenObject.visible = false;
+  }
+
+  public get isLoadingScreenVisible(): boolean {
+    return Boolean(this.loadingScreenObject?.visible);
+  }
+
+  /**
+   * Sets `progress` (0-100) on every component of the loading screen that has a `progress` property.
+   * `loadAssets` calls this while the loading screen is visible.
+   */
+  public setLoadingScreenProgress(_progress: number): void {
+    if (!this.loadingScreenObject) return;
+    this.loadingScreenObject.getComponents().forEach((component) => {
+      if ("progress" in component) {
+        (component as unknown as { progress: number }).progress = _progress;
+      }
+    });
   }
 
   /**
@@ -554,6 +565,43 @@ export class Engine {
    */
   public setMaxFPS(fps: number): void {
     this.ticker.maxFPS = fps;
+  }
+
+  /**
+   * Stops the ticker and pauses every running tween, so tweens carry on from the same point on `resume()`.
+   * (Tweens run on wall-clock time, so stopping the ticker alone makes them jump ahead when it restarts.)
+   */
+  public pause(): void {
+    if (this._paused) return;
+    this._paused = true;
+    this.ticker.stop();
+    this._pausedTweens = tweenGroup
+      .getAll()
+      .filter((t) => t.isPlaying() && !t.isPaused());
+    this._pausedTweens.forEach((t) => t.pause());
+  }
+
+  /**
+   * Undoes `pause()`: resumes the paused tweens and starts the ticker
+   */
+  public resume(): void {
+    if (!this._paused) return;
+    this._paused = false;
+    this._pausedTweens.forEach((t) => t.resume());
+    this._pausedTweens = [];
+    this.ticker.start();
+  }
+
+  /**
+   * The tween group the engine updates each frame (also exported as `tweenGroup`).
+   * tween.js doesn't put new tweens in any group, so add yours to this one.
+   */
+  public getTweenGroup(): Group {
+    return tweenGroup;
+  }
+
+  public get isPaused(): boolean {
+    return this._paused;
   }
 
   /**
@@ -573,8 +621,8 @@ export class Engine {
    * @param key
    */
   public hasPIXIResource(key: string): boolean {
-    let exists = this.loader.has(key);
-    let target = exists ? this.loader.get(key) : null;
+    const exists = this.loader.has(key);
+    const target = exists ? this.loader.get(key) : null;
     return exists && !(target as any)?.error;
   }
 
@@ -595,7 +643,6 @@ export class Engine {
     } else {
       return tex;
     }
-    return tex && tex.texture ? tex.texture : tex;
   }
 
   /**
@@ -609,7 +656,8 @@ export class Engine {
   }
 
   /**
-   * Unloads the specified asset from the PIXI loader cache
+   * Unloads the specified asset from the PIXI loader cache.
+   * Assets loaded through `loadAssets` are also unloaded from PIXI Assets, which destroys their textures.
    * @param key
    */
   public unloadPIXIResource(key: string): void {
@@ -658,7 +706,7 @@ export class Engine {
    * Function that is called when a resize event is called, or to force a resize
    */
   public onResize(): void {
-    console.log("Resize triggered");
+    if (ENGINE_DEBUG_MODE) console.log("Resize triggered");
     this.resizeRenderer(window.innerWidth, window.innerHeight, this.autoResize);
     this.getActiveState()?.onResize?.(this);
   }
@@ -706,17 +754,18 @@ export class Engine {
   /**
    * Main initialization function for the engine
    * @param _initialState State to load into
-   * @param _config Configuration object for engine
+   * @param _userConfig Configuration object for engine; every field is optional (see `TWhiskerConfig`)
    * @param _onProgress (optional) Callback for loading progress
    */
   public async init(
     _initialState: State,
-    _config: TWhiskerConfig,
+    _userConfig: TWhiskerConfig = {},
     _onProgress?: (_val: number) => void,
   ): Promise<unknown> {
+    const _config = (this._config = resolveWhiskerConfig(_userConfig));
     await this.inputManager.initialize();
-    this._adjustHeightForBannerAd = _config.adjustHeightForBannerAd || false;
-    this.pauseOnFocusLoss = _config.pauseOnFocusLoss || false;
+    this._adjustHeightForBannerAd = _config.adjustHeightForBannerAd;
+    this.pauseOnFocusLoss = _config.pauseOnFocusLoss;
     this._view3dDefaults = _config.view3d || {};
     this._maxDevicePixelRatio =
       _config.maxDevicePixelRatio > 0 ? _config.maxDevicePixelRatio : Infinity;
@@ -733,16 +782,7 @@ export class Engine {
       this.autoResize = _config.autoResize;
     }
 
-    // The engine no longer starts Firebase itself: a service is part of a game only when
-    // the game imports it. A config that still asks is told how, at once, instead of
-    // running without what it expects.
-    if ((_config as { autoInitFirebase?: boolean }).autoInitFirebase) {
-      throw new Error(
-        "`autoInitFirebase: true` is no longer supported. Import `firebaseAnalytics` " +
-          "from whiskerweb and put `analytics: [firebaseAnalytics()]` in the config.",
-      );
-    }
-    if (_config.logErrors === "firebase") {
+    if (_config.logErrors === "analytics" || _config.logErrors === "firebase") {
       // init hook
       this._setupHookOnError();
 
@@ -789,47 +829,39 @@ export class Engine {
     this.renderManager.init(this, _config);
     if (_config.autoResize !== "none") this.hookResize();
 
-    // Analytics and platform SDKs are handed in by the game (see the config's
-    // `analytics` and `gamePlatform`), so that only the ones it imports are in its bundle
-    const analyticsModules: BaseAnalytics[] = [...(_config.analytics || [])];
-    const savers: Saver[] = [new LocalStorageSaver()];
-    if (typeof _config.gamePlatform === "function") {
-      this.platformSdk = new _config.gamePlatform();
-    } else if (!_config.gamePlatform || _config.gamePlatform === "offline") {
-      this.platformSdk = new DummySDK();
-    } else {
-      throw new Error(
-        `gamePlatform "${String(_config.gamePlatform)}" is not built in. Pass the SDK's ` +
-          "class instead, e.g. `gamePlatform: CapacitorSDK` (imported from whiskerweb).",
-      );
+    const savers: Saver[] = [new LocalStorageSaver(_config.saveKeyPrefix)];
+    this.platformSdk = Engine.createPlatformSDK(_config.gamePlatform);
+    this.analyticsHandler = new AnalyticsHandler([..._config.analytics]);
+
+    try {
+      await this.platformSdk.initialize();
+    } catch (err) {
+      console.error("Platform SDK failed to initialize", err);
     }
 
     // Must come after the platform SDK exists, since the callbacks are registered on it
     if (_config.pauseOnFocusLoss) {
-      // Only resume the ticker if it was running when focus was lost,
+      // Only resume if the game was running when focus was lost,
       // so we never start a ticker the game hasn't started itself
       let resumeOnFocus = false;
       this.platformSdk.addOnPauseCallback(() => {
-        if (!this.ticker.started) return;
-        this.ticker.stop();
+        if (!this.ticker.started || this._paused) return;
+        this.pause();
         resumeOnFocus = true;
       });
       this.platformSdk.addOnResumeCallback(() => {
         if (!resumeOnFocus) return;
         resumeOnFocus = false;
-        this.ticker.start();
+        this.resume();
       });
     }
 
-    this.analyticsHandler = new AnalyticsHandler(analyticsModules);
     if (_config.autoInitAnalytics) {
       this.analyticsHandler.initialize();
     }
     this.saveHandler = new SaveHandler(savers);
-    if (_config.getLatestData) {
-      this.saveHandler.getLatestData = _config.getLatestData;
-    }
-    this.saveHandler.autoSave = _config.autoSave || -1;
+    this.saveHandler.getLatestData = _config.getLatestData;
+    this.saveHandler.autoSave = _config.autoSave;
     PlayerDataSingleton.initialize(
       _config.playerDataKeys,
       await this.saveHandler.load(_config.playerDataKeys),
@@ -840,9 +872,6 @@ export class Engine {
       this.getTicker().stop();
     } else {
       this.getTicker().start();
-    }
-    if (_config.autoInitAnalytics) {
-      this.initializeAnalytics();
     }
 
     this.platformSdk.setLoadingProgress(25);
@@ -894,7 +923,7 @@ ${LogoAscii}
         console.log("BootAssets load progress %i", p);
       }
       this.platformSDK.setLoadingProgress(p);
-      _onProgress ? _onProgress(p) : null;
+      _onProgress?.(p);
     })
       .then(() => {
         // process spritesheets
@@ -912,12 +941,8 @@ ${LogoAscii}
           console.log("Successfully loaded bootassets");
         }
       })
+      // changeState hides the loading screen afterwards when autoHideLoadingScreen is set
       .then(() => this.changeState(_initialState))
-      .then(() =>
-        _config.autoHideLoadingScreen && this.loadingScreenObject
-          ? (this.loadingScreenObject.visible = false)
-          : null,
-      )
       .catch((err) => {
         // Fatal!
         console.error(err);
@@ -931,145 +956,112 @@ ${LogoAscii}
   }
 
   /**
-   * Loads the specified assets using the specified loaders
+   * Loads the specified assets using the specified loaders.
+   * Calls run one at a time (a call made during another waits for it).
+   * Each loader retries a failed asset once; rejects (after everything else has loaded)
+   * if any asset still failed.
    * @param _assets
-   * @param _onProgress (optional) Callback for loading progress
+   * @param _onProgress (optional) Callback for loading progress, 0 to 100
    */
   public loadAssets(
     _assets: Array<IAssetDescriptor>,
     _onProgress?: (_prog: number) => void,
   ): Promise<void> {
-    if (this._loadAssetsPromise) {
-      return this._loadAssetsPromise.then(() =>
-        this.loadAssets(_assets, _onProgress),
+    const previous = this._loadAssetsPromise || Promise.resolve();
+    const current = previous
+      .catch((): void => undefined)
+      .then(() => this._loadAssetsNow(_assets, _onProgress));
+    this._loadAssetsPromise = current;
+    const clear = (): void => {
+      if (this._loadAssetsPromise === current) this._loadAssetsPromise = null;
+    };
+    current.then(clear, clear);
+    return current;
+  }
+
+  private async _loadAssetsNow(
+    _assets: Array<IAssetDescriptor>,
+    _onProgress?: (_prog: number) => void,
+  ): Promise<void> {
+    const loaders: Partial<
+      Record<LoaderType, PIXILoader | JSONLoader | WASMLoader>
+    > = {};
+    for (const asset of _assets) {
+      if (!asset) continue;
+      // The descriptor's path, or the embedded file a single-file build has for it
+      // (a path such a build does not carry throws, which fails this call alone)
+      const source = resolveEmbeddedFile(asset.path);
+      const url = Engine.resolveAssetUrl(source);
+      switch (asset.type) {
+        // Models and environments load through Pixi's Assets as well (the 3D parsers
+        // register with it), so they share the PIXI loader and its progress
+        case LoaderType.PIXI:
+        case LoaderType.MODEL:
+        case LoaderType.ENVIRONMENT:
+          this.loader.add(asset.key, url, {
+            data: asset.data,
+            parser: asset.parser || Engine.embeddedParser(source),
+          });
+          loaders[LoaderType.PIXI] = this.loader;
+          break;
+        case LoaderType.JSON:
+          this.jsonLoader.add(asset.key, url);
+          loaders[LoaderType.JSON] = this.jsonLoader;
+          break;
+        case LoaderType.WASM:
+          this.wasmLoader.add(asset.key, url);
+          loaders[LoaderType.WASM] = this.wasmLoader;
+          break;
+        default:
+          console.warn("Unknown asset type %s for %s", asset.type, asset.key);
+      }
+    }
+
+    // Each loader reports 0-100; overall progress is their average.
+    // It also goes to the loading screen while that is visible.
+    const report = (p: number): void => {
+      if (this.isLoadingScreenVisible) this.setLoadingScreenProgress(p);
+      _onProgress?.(p);
+    };
+    const used = Object.values(loaders);
+    const progress = used.map(() => 0);
+    const results = await Promise.all(
+      used.map((loader, i) =>
+        loader.load((p: number) => {
+          progress[i] = p;
+          report(progress.reduce((a, b) => a + b, 0) / progress.length);
+        }),
+      ),
+    );
+    if (used.length === 0) report(100);
+
+    const failed: string[] = [];
+    results.forEach((result) =>
+      Object.keys(result || {}).forEach((key) => {
+        if (!result[key].success) failed.push(key);
+      }),
+    );
+    if (failed.length > 0) {
+      throw new Error(`Failed to load assets: ${failed.join(", ")}`);
+    }
+    if (ENGINE_DEBUG_MODE) {
+      console.log("Loaded %s", _assets.map((e) => e.key).join(", "));
+    }
+  }
+
+  private static createPlatformSDK(
+    _platform: TResolvedWhiskerConfig["gamePlatform"],
+  ): PlatformSDK {
+    if (_platform instanceof PlatformSDK) return _platform;
+    if (typeof _platform === "function") return new _platform();
+    if (_platform !== "offline") {
+      // "capacitor" used to be built in; it's opt-in now, so the Capacitor plugins aren't always bundled
+      throw new Error(
+        `Unknown gamePlatform "${_platform}". For Capacitor, import { CapacitorSDK } from "whiskerweb/capacitor" ` +
+          `and pass gamePlatform: CapacitorSDK (or an instance).`,
       );
     }
-    // Each descriptor's path, or the embedded file a single-file build has for it.
-    // Worked out before anything is queued, so that a path such a build does not
-    // carry fails this call alone.
-    let sources: Array<string | IEmbeddedAsset>;
-    try {
-      sources = _assets.map((asset) => (asset ? resolveEmbeddedFile(asset.path) : ""));
-    } catch (err) {
-      return Promise.reject(err);
-    }
-    return (this._loadAssetsPromise = new Promise<void>(
-      (_resolve: () => void, _reject: (err: unknown) => void): void => {
-        const typeCount: Partial<Record<LoaderType, number>> = {};
-        for (const k in _assets) {
-          if (!Object.prototype.hasOwnProperty.call(_assets, k)) continue;
-          if (_assets[k]) {
-            const source = sources[k];
-            switch (_assets[k].type) {
-              // Models and environments load through Pixi's Assets as well (the 3D
-              // parsers register with it), so they share the PIXI loader and its progress
-              case LoaderType.PIXI:
-              case LoaderType.MODEL:
-              case LoaderType.ENVIRONMENT:
-                this.loader.add(_assets[k].key, Engine.resolveAssetUrl(source), {
-                  data: _assets[k].data,
-                  parser: _assets[k].parser || Engine.embeddedParser(source),
-                });
-                typeCount[LoaderType.PIXI] =
-                  (typeCount[LoaderType.PIXI] || 0) + 1;
-                break;
-              case LoaderType.JSON:
-                this.jsonLoader.add(
-                  _assets[k].key,
-                  Engine.resolveAssetUrl(source),
-                );
-                typeCount[LoaderType.JSON] =
-                  (typeCount[LoaderType.JSON] || 0) + 1;
-                break;
-              case LoaderType.WASM:
-                this.wasmLoader.add(
-                  _assets[k].key,
-                  Engine.resolveAssetUrl(source),
-                );
-                typeCount[LoaderType.WASM] =
-                  (typeCount[LoaderType.WASM] || 0) + 1;
-                break;
-            }
-          }
-        }
-
-        const progress = Object.keys(typeCount).map(() => 0);
-        const onProgress = (e: number) => {
-          const _progress =
-            progress.reduce((a, b) => a + b, 0) / progress.length;
-
-          return _onProgress ? _onProgress(_progress) : null;
-        };
-
-        const promises = [];
-
-        if (typeCount[LoaderType.PIXI] > 0) {
-          promises.push(
-            this.loader
-              .load((e) => {
-                return onProgress((progress[0] = e * 100));
-              })
-              .catch(async () => {
-                // todo: add proper retry
-                try {
-                  await this.loader.load();
-                  this._loadAssetsPromise = null;
-                  _resolve();
-                } catch (err) {
-                  this._loadAssetsPromise = null;
-                  _reject(err);
-                }
-              }),
-          );
-        }
-
-        if (typeCount[LoaderType.JSON] > 0) {
-          promises.push(
-            this.jsonLoader
-              .load((e) => onProgress((progress[1] = e)))
-              .catch(async () => {
-                // todo: add proper retry
-                try {
-                  await this.jsonLoader.load();
-                  this._loadAssetsPromise = null;
-                  _resolve();
-                } catch (err) {
-                  this._loadAssetsPromise = null;
-                  _reject(err);
-                }
-              }),
-          );
-        }
-
-        if (typeCount[LoaderType.WASM] > 0) {
-          promises.push(
-            this.wasmLoader
-              .load((e) => onProgress((progress[2] = e)))
-              .catch(async () => {
-                // todo: add proper retry
-                try {
-                  await this.wasmLoader.load();
-                  this._loadAssetsPromise = null;
-                  _resolve();
-                } catch (err) {
-                  this._loadAssetsPromise = null;
-                  _reject(err);
-                }
-              }),
-          );
-        }
-
-        Promise.allSettled(promises)
-          .then(() => {
-            this._loadAssetsPromise = null;
-            if (ENGINE_DEBUG_MODE) {
-              console.log("Loaded %s", _assets.map((e) => e.key).join(", "));
-            }
-            _resolve();
-          })
-          .catch(_reject);
-      },
-    ));
+    return new DummySDK();
   }
 
   /**
@@ -1108,22 +1100,31 @@ ${LogoAscii}
   }
 
   private _setupHookOnError(): void {
-    window.onunhandledrejection = (e: PromiseRejectionEvent) => {
-      this._onPromiseRejectionFunctions.forEach((_f) => _f(e));
-    };
-    window.onerror = (_msg, _url, _lineNo, _columnNo, _error) => {
+    // addEventListener rather than window.onerror/onunhandledrejection, so other handlers aren't replaced
+    window.addEventListener(
+      "unhandledrejection",
+      (e: PromiseRejectionEvent) => {
+        this._onPromiseRejectionFunctions.forEach((_f) => _f(e));
+      },
+    );
+    window.addEventListener("error", (e: ErrorEvent) => {
       this._onErrorFunctions.forEach((_f) =>
-        _f(_msg, _url, _lineNo, _columnNo, _error),
+        _f(e.message, e.filename, e.lineno, e.colno, e.error),
       );
-    };
+    });
   }
 
   private readonly mainLoop: () => void = () => {
     this.deltaTime = this.ticker.deltaTime;
     if (this.fpsDisplay) this.fpsDisplay.begin();
     if (this._renderStats) this._renderStats.begin();
-    TWEEN.update(Date.now());
+    // tween.js's own clock (performance.now), the same one `tween.start()` uses by default
+    updateTweens();
     this.stateManager.onStep();
+    // The loading screen lives on the engine stage, outside every scene
+    if (this.loadingScreenObject?.visible) {
+      Scene.stepObject(this.loadingScreenObject, this.deltaTime);
+    }
     if (!this._pauseRendering)
       this.renderManager.getRenderer().render(this.stage);
     if (this.fpsDisplay) this.fpsDisplay.end();

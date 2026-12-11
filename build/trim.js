@@ -163,6 +163,9 @@ const RENDERERS = {
       {
         pattern: /\brenderType\s*:\s*["'`]webgpu["'`]/,
         what: 'the config asks for `renderType: "webgpu"`',
+        // The framework's own default. It is harmless here: WebGPU detection is
+        // stubbed to "no", so the engine falls back to WebGL
+        except: /[\\/]src[\\/]config[\\/]whiskerConfig\.ts$/,
       },
     ],
   },
@@ -441,7 +444,10 @@ function trimLibraries(options = {}) {
             });
           }
           for (const used of choice.source) {
-            for (const location of findInSource(ownSource, used.pattern, 5).map(relative)) {
+            const files = used.except
+              ? ownSource.filter((file) => !used.except.test(file))
+              : ownSource;
+            for (const location of findInSource(files, used.pattern, 5).map(relative)) {
               errors.push({
                 text: `${used.what}, but this build leaves that out (trimLibraries ${choice.option})`,
                 location,

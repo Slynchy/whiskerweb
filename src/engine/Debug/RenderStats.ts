@@ -131,6 +131,8 @@ export class RenderStats {
 
   private wrap(_gl: WebGL2RenderingContext): void {
     const gl = _gl as unknown as Record<string, Function>;
+    // The wrappers below run with the GL context as `this`
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     const stats = this;
     const perPrimitive = (_mode: number, _count: number): number => {
       if (_mode === _gl.TRIANGLES) return _count / 3;
