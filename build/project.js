@@ -1,13 +1,23 @@
 // Builds a game made on whiskerweb with esbuild. This is the part of a project's
 // esbuild.config.js that is the same in every project; the project keeps its settings.
 //
+// With whiskerweb installed from npm (it is used as built, like any other package):
+//
+//   const { createProject } = require("whiskerweb/build/project.js");
+//
+//   const project = createProject({ root: __dirname, /* settings */ });
+//   module.exports = project;
+//   if (require.main === module) project.run();
+//
+// With a checkout of whiskerweb (a git submodule, or a folder beside the project), which
+// is compiled from its TypeScript source as part of the game, so that edits to the
+// framework show up on the next rebuild. The template's whiskerweb.paths.js finds it:
+//
 //   const path = require("path");
 //   const framework = require("./whiskerweb.paths");
 //   const { createProject } = require(path.join(framework.root, "build", "project.js"));
 //
 //   const project = createProject({ root: __dirname, framework, /* settings */ });
-//   module.exports = project;
-//   if (require.main === module) project.run();
 //
 // What `run` does, from the command line it is given:
 //
@@ -28,10 +38,13 @@
 // overwrites a finished build, and a build never pulls the files out from under a
 // running dev server.
 //
-// Settings (only `root` and `framework` are required):
+// Settings (only `root` is required):
 //
 //   root        the project's folder
-//   framework   what the project's whiskerweb.paths.js exports
+//   framework   where a checkout of whiskerweb is, to compile it from source:
+//               { root, entry, src, nodeModules, assertDependenciesInstalled }, which
+//               is what the template's whiskerweb.paths.js exports. Left out (or with
+//               no `src`), "whiskerweb" is the installed package.
 //   entry       the game's entry point. Default "src/index.ts".
 //   html        the page. It must load the script with <script src="bundle.js"></script>.
 //               Default "src/index.html".
@@ -201,10 +214,11 @@ function createProject(settings) {
       throw new Error(`createProject: unknown setting "${key}" (known: ${SETTINGS.join(", ")})`);
     }
   }
-  const { root, framework } = settings;
-  if (!root || !framework) {
-    throw new Error("createProject: `root` and `framework` are required");
-  }
+  const { root } = settings;
+  if (!root) throw new Error("createProject: `root` is required");
+  // Without a checkout to compile, the framework is the package this file is part of
+  const framework = settings.framework || { root: path.resolve(__dirname, "..") };
+  const fromSource = Boolean(framework.src);
   const at = (relative) => path.resolve(root, relative);
   const entry = at(settings.entry || "src/index.ts");
   const htmlSource = at(settings.html || "src/index.html");
@@ -231,7 +245,7 @@ function createProject(settings) {
    */
   function options({ serve = false, singleFile = false } = {}) {
     const plugins = [
-      frameworkSource(framework),
+      ...(fromSource ? [frameworkSource(framework)] : []),
       trimLibraries(trim),
       embedAssets({
         models: settings.models,
@@ -257,7 +271,7 @@ function createProject(settings) {
       plugins,
       // Lets game code import the framework's own dependencies (pixi.js and friends)
       // from the framework's node_modules, so there is only ever one copy of each
-      nodePaths: [framework.nodeModules],
+      nodePaths: framework.nodeModules ? [framework.nodeModules] : [],
       define: {
         "process.env.NODE_ENV": serve ? '"development"' : '"production"',
         // Node's name for the global object, which webpack used to provide and some
@@ -387,7 +401,7 @@ function createProject(settings) {
       logLevel: "error",
     });
     const output = Object.values(result.metafile.outputs)[0];
-    const frameworkSrc = framework.src.split(path.sep).join("/");
+    const frameworkSrc = fromSource ? framework.src.split(path.sep).join("/") : null;
     const groups = {};
     for (const [file, info] of Object.entries(output.inputs)) {
       const normalised = file.split("\\").join("/");
@@ -406,7 +420,7 @@ function createProject(settings) {
         else if (normalised.startsWith("whiskerweb-trim:")) key = "(stand-ins for what was trimmed)";
         else if (normalised.startsWith("whiskerweb-")) key = "(whiskerweb)";
         else if (TYPES[path.extname(normalised).toLowerCase()]) key = "(embedded assets)";
-        else if (full.startsWith(frameworkSrc + "/")) key = "(whiskerweb)";
+        else if (frameworkSrc && full.startsWith(frameworkSrc + "/")) key = "(whiskerweb)";
       }
       groups[key] = (groups[key] || 0) + info.bytesInOutput;
     }
@@ -456,7 +470,7 @@ function createProject(settings) {
         manifest();
         return;
       }
-      framework.assertDependenciesInstalled();
+      if (framework.assertDependenciesInstalled) framework.assertDependenciesInstalled();
       const serve = flags.includes("--serve");
       // The dev server always keeps the script apart from the page, for source maps
       const singleFile = !serve && (Boolean(settings.singleFile) || flags.includes("--single-file"));

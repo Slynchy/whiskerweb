@@ -281,7 +281,9 @@ const posix = (file) => file.split("\\").join("/");
 /** Is this one of the game's (or the framework's) own source files? */
 const isOwnSource = (file) =>
   !file.includes(":") &&
-  !posix(file).includes("/node_modules/") &&
+  // esbuild names files relative to the working folder, so a package installed in the
+  // project itself starts with "node_modules/"
+  !/(^|\/)node_modules\//.test(posix(file)) &&
   /\.(tsx?|jsx?|mjs|cjs)$/.test(file);
 
 /**
@@ -473,13 +475,16 @@ function trimLibraries(options = {}) {
 
         for (const name of forbid) {
           const inPackage = `/node_modules/${name}/`;
-          const files = [...bundled.keys()].filter((file) => posix(file).includes(inPackage));
+          // esbuild names files relative to the working folder: a package installed
+          // in the project itself starts with "node_modules/", without the slash
+          const inside = (file) => `/${posix(file)}`.includes(inPackage);
+          const files = [...bundled.keys()].filter(inside);
           if (files.length === 0) continue;
           // Who brings it in: files outside the package that import a file inside it
           const importers = new Set();
           for (const [file, info] of Object.entries(result.metafile.inputs)) {
-            if (posix(file).includes(inPackage) || !bundled.has(file)) continue;
-            if (info.imports.some((imported) => posix(imported.path).includes(inPackage))) {
+            if (inside(file) || !bundled.has(file)) continue;
+            if (info.imports.some((imported) => inside(imported.path))) {
               importers.add(posix(file));
             }
           }

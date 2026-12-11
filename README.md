@@ -33,10 +33,13 @@ npm start        # dev server with live reload
 ```
 See [Building a game](#building-a-game) for the other commands.
 
-Alternatively, you can install the module via npm:
+The template can also use the framework as an npm package instead of the submodule: run `npm run setup:npm` in place of `npm run setup`. Nothing else changes; the commands are the same. The submodule suits working on the framework alongside a game (its source is compiled with the game, so an edit shows up on the next rebuild), the package suits everything else.
+
+In a project of your own, install it like any package:
 ```bash
-npm install whiskerweb --save-dev
+npm install whiskerweb
 ```
+`pixi.js` is a peer dependency, which npm installs with it. The analytics, platform and filter packages are optional peers: install the ones you import (`firebase` for `"whiskerweb/firebase"`, `gameanalytics`, the `@capacitor/...` packages, `pixi-filters`). The package is ES modules for a bundler, with type declarations; [Building a game](#building-a-game) has the build that comes with it.
 
 Or clone this repository and build it yourself:
 ```bash
@@ -82,14 +85,15 @@ main();
 The build is part of the framework, in `build/`, so that every game made from the template shares one copy of it. A game's `esbuild.config.js` holds only its settings and hands them to `build/project.js`, which documents each of them:
 
 ```js
-const path = require("path");
-const framework = require("./whiskerweb.paths");
-const { createProject } = require(path.join(framework.root, "build", "project.js"));
+// whiskerweb installed from npm
+const { createProject } = require("whiskerweb/build/project.js");
 
-const project = createProject({ root: __dirname, framework, port: 8080, trim: TRIM });
+const project = createProject({ root: __dirname, port: 8080, trim: TRIM });
 module.exports = project;
 if (require.main === module) project.run();
 ```
+
+The template's config passes one more setting, `framework: require("./whiskerweb.paths")`, which is how it finds a checkout of the framework (the submodule) to compile from source, and falls back to the npm package when there is none. For the asset imports to type-check, a project's `tsconfig.json` lists `./node_modules/whiskerweb/build/types` in `typeRoots`, as the template's does.
 
 | Command (template) | What it does |
 |---|---|
