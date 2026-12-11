@@ -1,5 +1,7 @@
 import {
   BaseMaterial3D,
+  BaseMaterial3DOptions,
+  MaterialData,
   FlatMaterial,
   FlatMaterialOptions,
   Material3D,
@@ -115,6 +117,43 @@ export function createMaterial3D(spec: TMaterial3DSpec = {}): BaseMaterial3D {
     case "pbr":
     default:
       return new Material3D(options as Material3DOptions);
+  }
+}
+
+/**
+ * A material drawn by shader bits of your own, with its uniforms typed.
+ *
+ * The values a bit declares under `bindings.material` appear on the material's `data`,
+ * but nothing tells TypeScript what they are called. Naming them here does:
+ *
+ * ```ts
+ * const glow = new ShaderMaterial3D<{ glow: number[] }>(
+ *   { textures: { glowTex }, descriptor: { bitsGpu: [glowBit], bitsGl: [glowBit] } },
+ *   { glow: [0, 0.5, 1, 2] },
+ * );
+ * glow.data.glow = [0, 0.5, 1, 1.5]; // checked, and re-uploaded
+ * ```
+ *
+ * A vector uniform is replaced whole, as above: writing one element of the array it
+ * hands back does not reach the GPU.
+ */
+export class ShaderMaterial3D<TUniforms extends object> extends BaseMaterial3D<
+  MaterialData & TUniforms
+> {
+  /**
+   * @param _options The material's options: its textures, and the shader bits under
+   * `descriptor`
+   * @param _uniforms Starting values for its uniforms
+   */
+  constructor(_options: BaseMaterial3DOptions, _uniforms?: Partial<TUniforms>) {
+    super(_options);
+    if (_uniforms) this.setUniforms(_uniforms);
+  }
+
+  /** Sets several uniforms at once */
+  public setUniforms(_values: Partial<TUniforms>): this {
+    Object.assign(this.data, _values);
+    return this;
   }
 }
 

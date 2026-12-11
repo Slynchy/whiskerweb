@@ -106,7 +106,8 @@ export class Scene {
             }
         };
         this.stage.children.forEach((e) => update(e));
-        if (this.hasView3D()) this._layer3d.step(_engine.deltaTime);
+        // The 3D scene is stepped in seconds
+        if (this.hasView3D()) this._layer3d.step(_engine.deltaSeconds);
     }
 
     public getStage(): Container {

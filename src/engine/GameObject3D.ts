@@ -238,6 +238,12 @@ export class GameObject3D extends Container3D {
       : options;
   }
 
+  /**
+   * Called once a frame while the object is in a scene; steps its components' systems.
+   * Override it for per-frame logic (and call `super.onStep(_dt)`).
+   * @param _dt Seconds since the last frame. (2D `GameObject`s are handed the frame's
+   * length in 60ths of a second instead: see `Engine.deltaTime`.)
+   */
   public onStep(_dt: number): void {
     if (!this._active) return;
     const components = this.components;

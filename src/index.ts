@@ -1,6 +1,6 @@
 export { Component, AnyComponent } from "./engine/Component";
 export { System } from "./engine/Systems/System";
-export { Engine } from "./engine/Engine";
+export { Engine, ITextureSampling } from "./engine/Engine";
 export { GameObject } from "./engine/GameObject";
 export { GameObject3D, IGameObject3DOptions } from "./engine/GameObject3D";
 export { Component3D } from "./engine/Component3D";
@@ -13,6 +13,7 @@ export { StateManager } from "./engine/StateManager";
 export { RenderManager } from "./engine/RenderManager";
 export * as Constants from "./engine/Constants/Constants";
 export { LoadtimeMeasurer } from "./engine/Debug/LoadtimeMeasurer";
+export { RenderStats, IRenderStatsSample } from "./engine/Debug/RenderStats";
 export { ENGINE_ERROR } from "./engine/ErrorCodes/EngineErrorCodes";
 export { PlayerDataSingleton } from "./engine/PlayerDataSingleton";
 
@@ -81,6 +82,7 @@ export {
 } from "./engine/Render3D/Primitives3D";
 export {
   createMaterial3D,
+  ShaderMaterial3D,
   resolveMaterial3D,
   resolveTexture3D,
   TMaterial3DSpec,
@@ -100,6 +102,11 @@ export { PurchaseResult } from "./engine/Types/PurchaseResult";
 export { TWhiskerConfig } from "./config/whiskerConfig";
 export { LoaderType } from "./engine/Loaders/LoaderType";
 export { IAssetDescriptor } from "./engine/Loaders/AssetDescriptor";
+export {
+  IEmbeddedAsset,
+  isEmbeddedAsset,
+  registerEmbeddedFiles,
+} from "./engine/Loaders/EmbeddedAsset";
 
 export { HelperFunctions } from "./engine/HelperFunctions";
 export { buttonify } from "./engine/HelperFunctions/buttonify";
@@ -115,6 +122,20 @@ export {
 } from "./engine/HelperFunctions/TWEENFunctions";
 
 export { DummySDK } from "./engine/PlatformSDKs/DummySDK";
+
+// Services. Each is in a game's bundle only if the game imports it from here: the
+// engine itself refers to none of them, so do not import them from engine code that
+// every game runs.
+export { PlatformSDK } from "./engine/PlatformSDKs/PlatformSDK";
+export { CapacitorSDK } from "./engine/PlatformSDKs/CapacitorSDK";
+export { BaseAnalytics } from "./engine/Analytics/BaseAnalytics";
+export { GameAnalytics } from "./engine/Analytics/GameAnalytics";
+export {
+  FirebaseAnalytics,
+  firebaseAnalytics,
+} from "./engine/Analytics/FirebaseAnalytics";
+export { FirebaseSingleton } from "./engine/FirebaseSingleton";
+export { AudioSingleton, AUDIO_TYPES } from "./engine/AudioSingleton";
 
 export { Easing } from "@tweenjs/tween.js";
 
@@ -136,12 +157,18 @@ export * as Filters from "pixi-filters";
 // pixi 3d stuff (as with PIXI itself, import these from whiskerweb rather than
 // installing @pixi/3d separately, so the game and the engine share one copy)
 /**
- * The whole `@pixi/3d` API
+ * The whole `@pixi/3d` API.
+ *
+ * Reaching anything through this namespace makes the bundler keep ALL of the library,
+ * used or not (several hundred KB): it cannot see which members a re-exported namespace
+ * is read for. Prefer the names exported one by one below, and add to them when one is
+ * missing; keep the namespace for experiments and for builds where size is no concern.
  */
 export * as PIXI3D from "@pixi/3d";
 /**
  * The whole `@pixi/3d/extras` API: camera controllers, particle systems, post-processing
- * effects (bloom, SSAO, FXAA, ...), toon and portal materials, debug tools
+ * effects (bloom, SSAO, FXAA, ...), toon and portal materials, debug tools. The same
+ * warning applies as for `PIXI3D`.
  */
 export * as PIXI3DExtras from "@pixi/3d/extras";
 export {
@@ -182,8 +209,17 @@ export {
   Box,
   Sphere,
   RenderPassBit,
+  // For materials with shaders of their own, and for reading a mesh's data
+  createLightingBit,
+  getAttributeData,
 } from "@pixi/3d";
 export type {
+  ShaderBit,
+  ColorSpace,
+  AlphaMode,
+  MaterialData,
+  BaseMaterial3DOptions,
+  CreateLightingBitOptions,
   View3DOptions,
   Container3DOptions,
   Mesh3DOptions,

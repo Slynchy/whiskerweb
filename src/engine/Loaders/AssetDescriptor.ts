@@ -1,4 +1,5 @@
 import { LoaderType } from "./LoaderType";
+import { IEmbeddedAsset } from "./EmbeddedAsset";
 
 /**
  * Describes one asset for `Engine.loadAssets` / the config's `bootAssets`
@@ -9,9 +10,14 @@ export interface IAssetDescriptor {
    */
   key: string;
   /**
-   * Path relative to the `assets` folder
+   * Path relative to the `assets` folder, or a complete URL (`data:`, `blob:`,
+   * `http(s):` or root-relative), which is used as it is. `data:` / `blob:` URLs have
+   * no file extension, so give models and environments a `parser`.
+   *
+   * Or a file embedded in the script (an `IEmbeddedAsset`, which is what importing an
+   * asset gives in a single-file build): its parser is chosen from its media type.
    */
-  path: string;
+  path: string | IEmbeddedAsset;
   type: LoaderType;
   /**
    * Extra data passed to the parser. For an `.hdr` environment, `{ faceSize: 1024 }`

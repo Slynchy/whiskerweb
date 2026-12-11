@@ -6,6 +6,8 @@ import {
   Texture as PIXITexture,
   Ticker as PIXITicker,
   SCALE_MODE,
+  TextureStyle,
+  loadTextures,
   WebGLRenderer,
   Texture,
   CubeTexture,
@@ -31,26 +33,36 @@ import { LocalStorageSaver } from "./Savers/LocalStorageSaver";
 import { Saver } from "./Savers/Saver";
 import { AnalyticsHandler } from "./Analytics/AnalyticsHandler";
 import { BaseAnalytics } from "./Analytics/BaseAnalytics";
-import { FirebaseAnalytics } from "./Analytics/FirebaseAnalytics";
 import { LoadtimeMeasurer } from "./Debug/LoadtimeMeasurer";
 import { GameObject } from "./GameObject";
 import { HelperFunctions } from "./HelperFunctions";
-import { FirebaseSingleton } from "./FirebaseSingleton";
-import { FirebaseFeatures } from "./Types/FirebaseFeatures";
 import { PlayerDataSingleton } from "./PlayerDataSingleton";
 import { AdIDs } from "./Constants/AdIDs";
 import { LoaderType } from "./Loaders/LoaderType";
 import { IAssetDescriptor } from "./Loaders/AssetDescriptor";
+import {
+  IEmbeddedAsset,
+  isEmbeddedAsset,
+  parserForEmbeddedAsset,
+  resolveEmbeddedFile,
+} from "./Loaders/EmbeddedAsset";
 import { AdPlacements } from "./Types/AdPlacements";
 import isMobile from "is-mobile";
 import { JSONLoader } from "./Loaders/JSONLoader";
 import { WASMLoader } from "./Loaders/WASMLoader";
-import { GameAnalytics } from "./Analytics/GameAnalytics";
-import { CapacitorSDK } from "./PlatformSDKs/CapacitorSDK";
 import { LogoAscii } from "../config/ascii";
 import InputManager from "./InputManager";
+import { RenderStats } from "./Debug/RenderStats";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Stats = require("stats.js");
+
+/**
+ * How a texture is read: see `Engine.getTexture`
+ */
+export interface ITextureSampling {
+  wrap?: "clamp-to-edge" | "repeat" | "mirror-repeat";
+  filter?: "linear" | "nearest";
+}
 
 declare global {
   const ENGINE: Engine;
@@ -78,6 +90,7 @@ export class Engine {
   // DEBUG
   // @ts-ignore
   private fpsDisplay: Stats;
+  private _renderStats: RenderStats | null = null;
   private readonly loadtimeMeasurer: LoadtimeMeasurer;
 
   // RUNTIME PROPS
@@ -176,8 +189,27 @@ export class Engine {
     this._pauseRendering = val;
   }
 
+  /**
+   * The last frame's length in 60ths of a second: 1 at 60 fps, 2 at 30 fps. This is
+   * what 2D `GameObject.onStep` and 2D systems are handed. For seconds use
+   * `deltaSeconds`, which is what the 3D scene's objects and systems are handed.
+   */
   get deltaTime(): number {
     return this.dt;
+  }
+
+  /** The last frame's length in seconds */
+  get deltaSeconds(): number {
+    return this.ticker.deltaMS / 1000;
+  }
+
+  /**
+   * The render statistics overlay (draw calls, triangles, texture uploads, frame time),
+   * or null unless `showRenderStats` is set in the config. `renderStats.sample` is the
+   * latest reading.
+   */
+  get renderStats(): RenderStats | null {
+    return this._renderStats;
   }
 
   set deltaTime(dt: number) {
@@ -221,11 +253,22 @@ export class Engine {
   /**
    * Get a loaded PIXI texture from cache
    * @param _key
+   * @param _sampling How the texture is to be read: `wrap` for what lies beyond its
+   * edges ("clamp-to-edge", "repeat" or "mirror-repeat") and `filter` for how it is
+   * scaled ("linear" or "nearest"). Whatever is left out stays as it is. This belongs to
+   * the texture, not to the caller: everything drawing the same texture is affected.
    * @returns The texture, or `Texture.EMPTY` (with a warning) if it isn't loaded
    */
-  public getTexture(_key: string): PIXITexture {
+  public getTexture(_key: string, _sampling?: ITextureSampling): PIXITexture {
     if (this.loader.has(_key)) {
-      return this.loader.get(_key);
+      const texture: PIXITexture = this.loader.get(_key);
+      if (_sampling) {
+        const style = texture.source.style;
+        if (_sampling.wrap) style.addressMode = _sampling.wrap;
+        if (_sampling.filter) style.scaleMode = _sampling.filter;
+        style.update();
+      }
+      return texture;
     }
     console.warn("Failed to find texture %s", _key);
     return Texture.EMPTY;
@@ -350,12 +393,15 @@ export class Engine {
   }
 
   /**
-   * Sets the scale mode for the renderer
-   * @deprecated Not yet implemented as of PIXI v8 upgrade
+   * Sets how textures are scaled unless they say otherwise: "linear" (smooth) or
+   * "nearest" (hard pixels, for pixel art). It applies to textures created from now on,
+   * which is every loaded asset when it is set through the config's `scaleMode`; for one
+   * that is already loaded use `getTexture(key, { filter })`.
    * @param scaleMode "nearest" or "linear"
    */
   public setScaleMode(scaleMode: SCALE_MODE): void {
-    console.warn("setScaleMode not working as of pixi v8 upgrade");
+    if (scaleMode !== "nearest" && scaleMode !== "linear") return;
+    TextureStyle.defaultOptions.scaleMode = scaleMode;
   }
 
   /**
@@ -370,12 +416,14 @@ export class Engine {
   }
 
   /**
-   * Initializes the Firebase analytics module with the analytics handler
+   * Adds somewhere for `logEvent` to report to, after start-up. Modules known from the
+   * start go in the config's `analytics` instead.
+   *
+   * (This replaces `initializeFirebaseAnalytics()`: call
+   * `ENGINE.addAnalytics(firebaseAnalytics())`.)
    */
-  public initializeFirebaseAnalytics(): void {
-    this.analyticsHandler.addModule(
-      new FirebaseAnalytics(FirebaseSingleton.getAnalytics()),
-    );
+  public addAnalytics(_module: BaseAnalytics): void {
+    this.analyticsHandler.addModule(_module);
   }
 
   /**
@@ -685,14 +733,14 @@ export class Engine {
       this.autoResize = _config.autoResize;
     }
 
-    // init firebase
-    if (_config.autoInitFirebase) {
-      FirebaseSingleton.initialize([
-        FirebaseFeatures.Auth,
-        FirebaseFeatures.Analytics,
-        FirebaseFeatures.Functions,
-      ]);
-      this.initializeFirebaseAnalytics();
+    // The engine no longer starts Firebase itself: a service is part of a game only when
+    // the game imports it. A config that still asks is told how, at once, instead of
+    // running without what it expects.
+    if ((_config as { autoInitFirebase?: boolean }).autoInitFirebase) {
+      throw new Error(
+        "`autoInitFirebase: true` is no longer supported. Import `firebaseAnalytics` " +
+          "from whiskerweb and put `analytics: [firebaseAnalytics()]` in the config.",
+      );
     }
     if (_config.logErrors === "firebase") {
       // init hook
@@ -741,27 +789,19 @@ export class Engine {
     this.renderManager.init(this, _config);
     if (_config.autoResize !== "none") this.hookResize();
 
-    const analyticsModules: BaseAnalytics[] = [];
-    const savers: Saver[] = [];
-    if (typeof _config.gamePlatform === "string") {
-      switch (_config.gamePlatform) {
-        case "capacitor":
-          savers.push(new LocalStorageSaver());
-          this.platformSdk = new CapacitorSDK();
-          analyticsModules.push(new GameAnalytics());
-          break;
-        case "offline":
-        default:
-          savers.push(new LocalStorageSaver());
-          this.platformSdk = new DummySDK();
-          analyticsModules.push(new GameAnalytics());
-          break;
-      }
-    } else {
-      // custom PlatformSDK subclass
-      savers.push(new LocalStorageSaver());
+    // Analytics and platform SDKs are handed in by the game (see the config's
+    // `analytics` and `gamePlatform`), so that only the ones it imports are in its bundle
+    const analyticsModules: BaseAnalytics[] = [...(_config.analytics || [])];
+    const savers: Saver[] = [new LocalStorageSaver()];
+    if (typeof _config.gamePlatform === "function") {
       this.platformSdk = new _config.gamePlatform();
-      analyticsModules.push(new GameAnalytics());
+    } else if (!_config.gamePlatform || _config.gamePlatform === "offline") {
+      this.platformSdk = new DummySDK();
+    } else {
+      throw new Error(
+        `gamePlatform "${String(_config.gamePlatform)}" is not built in. Pass the SDK's ` +
+          "class instead, e.g. `gamePlatform: CapacitorSDK` (imported from whiskerweb).",
+      );
     }
 
     // Must come after the platform SDK exists, since the callbacks are registered on it
@@ -811,6 +851,9 @@ export class Engine {
       this.fpsDisplay = new Stats();
       this.fpsDisplay.showPanel(0); // 0: fps, 1: ms, 2: mb, 3+: custom
       document.body.appendChild(this.fpsDisplay.dom);
+    }
+    if (_config.showRenderStats) {
+      this._renderStats = new RenderStats(this.renderManager.getRenderer());
     }
 
     if (ENGINE_DEBUG_MODE) {
@@ -901,21 +944,31 @@ ${LogoAscii}
         this.loadAssets(_assets, _onProgress),
       );
     }
+    // Each descriptor's path, or the embedded file a single-file build has for it.
+    // Worked out before anything is queued, so that a path such a build does not
+    // carry fails this call alone.
+    let sources: Array<string | IEmbeddedAsset>;
+    try {
+      sources = _assets.map((asset) => (asset ? resolveEmbeddedFile(asset.path) : ""));
+    } catch (err) {
+      return Promise.reject(err);
+    }
     return (this._loadAssetsPromise = new Promise<void>(
       (_resolve: () => void, _reject: (err: unknown) => void): void => {
         const typeCount: Partial<Record<LoaderType, number>> = {};
         for (const k in _assets) {
           if (!Object.prototype.hasOwnProperty.call(_assets, k)) continue;
           if (_assets[k]) {
+            const source = sources[k];
             switch (_assets[k].type) {
               // Models and environments load through Pixi's Assets as well (the 3D
               // parsers register with it), so they share the PIXI loader and its progress
               case LoaderType.PIXI:
               case LoaderType.MODEL:
               case LoaderType.ENVIRONMENT:
-                this.loader.add(_assets[k].key, `./assets/${_assets[k].path}`, {
+                this.loader.add(_assets[k].key, Engine.resolveAssetUrl(source), {
                   data: _assets[k].data,
-                  parser: _assets[k].parser,
+                  parser: _assets[k].parser || Engine.embeddedParser(source),
                 });
                 typeCount[LoaderType.PIXI] =
                   (typeCount[LoaderType.PIXI] || 0) + 1;
@@ -923,7 +976,7 @@ ${LogoAscii}
               case LoaderType.JSON:
                 this.jsonLoader.add(
                   _assets[k].key,
-                  `./assets/${_assets[k].path}`,
+                  Engine.resolveAssetUrl(source),
                 );
                 typeCount[LoaderType.JSON] =
                   (typeCount[LoaderType.JSON] || 0) + 1;
@@ -931,7 +984,7 @@ ${LogoAscii}
               case LoaderType.WASM:
                 this.wasmLoader.add(
                   _assets[k].key,
-                  `./assets/${_assets[k].path}`,
+                  Engine.resolveAssetUrl(source),
                 );
                 typeCount[LoaderType.WASM] =
                   (typeCount[LoaderType.WASM] || 0) + 1;
@@ -1019,6 +1072,26 @@ ${LogoAscii}
     ));
   }
 
+  /**
+   * Turns an asset descriptor's path into the URL to load. Paths are relative to the
+   * `assets` folder, except ones that are already complete URLs: `data:` and `blob:`
+   * URLs (assets embedded in the page, as single-file builds such as playable ads
+   * need), absolute `http(s):` URLs, and root-relative paths.
+   */
+  private static resolveAssetUrl(_path: string | IEmbeddedAsset): string {
+    if (isEmbeddedAsset(_path)) return _path.url;
+    return /^(data:|blob:|https?:|\/)/i.test(_path) ? _path : `./assets/${_path}`;
+  }
+
+  /** The parser to load an embedded file with; undefined for a path or URL */
+  private static embeddedParser(_path: string | IEmbeddedAsset): string | undefined {
+    if (!isEmbeddedAsset(_path)) return undefined;
+    // Pixi fetches images from a worker when it can. An embedded image is already in
+    // memory, so there is nothing to gain, and its blob: URL is only certain to be
+    // readable from the page that made it.
+    if (_path.type.startsWith("image/")) loadTextures.config.preferWorkers = false;
+    return parserForEmbeddedAsset(_path);
+  }
   private static hideFontPreload(): void {
     const collection: HTMLCollection =
       document.getElementsByClassName("fontPreload");
@@ -1048,10 +1121,12 @@ ${LogoAscii}
   private readonly mainLoop: () => void = () => {
     this.deltaTime = this.ticker.deltaTime;
     if (this.fpsDisplay) this.fpsDisplay.begin();
+    if (this._renderStats) this._renderStats.begin();
     TWEEN.update(Date.now());
     this.stateManager.onStep();
     if (!this._pauseRendering)
       this.renderManager.getRenderer().render(this.stage);
     if (this.fpsDisplay) this.fpsDisplay.end();
+    if (this._renderStats) this._renderStats.end();
   };
 }

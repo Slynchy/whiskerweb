@@ -132,6 +132,7 @@ export class Scene3DLayer {
   /**
    * Calls `onStep` on every object in the 3D scene that has one (every `GameObject3D`).
    * Iterative and allocation-free; objects added or destroyed mid-step are handled.
+   * @param _dt Seconds since the last step
    */
   public step(_dt: number): void {
     if (this.destroyed) return;

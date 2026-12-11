@@ -4,6 +4,7 @@ import { IView3DLayerOptions } from "../engine/Scene3DLayer";
 import { Component } from "../engine/Component";
 import { IAssetDescriptor } from "../engine/Loaders/AssetDescriptor";
 import { PlatformSDK } from "../engine/PlatformSDKs/PlatformSDK";
+import { BaseAnalytics } from "../engine/Analytics/BaseAnalytics";
 
 export type TWhiskerConfig = {
   renderType?: "webgpu" | "webgl";
@@ -13,6 +14,12 @@ export type TWhiskerConfig = {
   width: number;
   height: number;
   showFPSTracker: boolean;
+  /**
+   * Shows what each frame costs in a corner of the page: frame time, draw calls,
+   * triangles, texture uploads and render-target binds (see `RenderStats`). The numbers
+   * to watch when a scene has to run on a low-end phone. For development only.
+   */
+  showRenderStats?: boolean;
   backgroundColor: number;
   backgroundAlpha: number;
   antialias: boolean; // also enables MSAA for 3D views
@@ -71,11 +78,36 @@ export type TWhiskerConfig = {
   devicePixelRatio?: number;
   autoResize: "auto" | "either" | "width" | "height" | "none"; // "auto" behaves the same as "either"
   // maintainResolution: boolean; // if true, continue using config resolution even if canvas size changes
-  gamePlatform: "offline" | "capacitor" | (new () => PlatformSDK); // or a custom PlatformSDK subclass
+  /**
+   * Where the game runs: "offline" (no platform services), or the class of a
+   * `PlatformSDK` to create, e.g. `gamePlatform: CapacitorSDK`. The class is passed, and
+   * not a name, so that an SDK and the packages it needs are in the bundle only of a
+   * game that imports it.
+   */
+  gamePlatform: "offline" | (new () => PlatformSDK);
+  /**
+   * Where `ENGINE.logEvent` reports to; nothing when left out. Each module is in the
+   * bundle only because the game imports it:
+   *
+   *   analytics: [new GameAnalytics()]        // the gameanalytics package
+   *   analytics: [firebaseAnalytics()]        // starts Firebase too
+   *
+   * They are started at boot when `autoInitAnalytics` is set, otherwise by
+   * `ENGINE.initializeAnalytics()`.
+   */
+  analytics?: BaseAnalytics[];
   autoSave: number | 0; // if >0, then save every specified milliseconds
   getLatestData: (e: IData[]) => IData;
+  /**
+   * "firebase" reports uncaught errors and promise rejections through `logEvent`, to
+   * whatever is in `analytics`
+   */
   logErrors: "none" | "firebase" | "sentry"; // sentry not yet supported
-  autoInitFirebase: boolean;
+  /**
+   * @deprecated The engine no longer starts Firebase itself. Leave this out (or
+   * false) and use `analytics: [firebaseAnalytics()]`.
+   */
+  autoInitFirebase?: false;
   adjustHeightForBannerAd: boolean;
   scaleMode: SCALE_MODE;
   printFatalErrorsToHTML: boolean;

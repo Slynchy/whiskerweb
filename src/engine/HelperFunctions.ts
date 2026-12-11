@@ -14,7 +14,6 @@ import { Engine } from "./Engine";
 import { DIRECTION } from "./Types/Direction";
 import { IVector2 } from "./Types/IVector2";
 import * as TWEEN from '@tweenjs/tween.js';
-import { AudioSingleton } from "./AudioSingleton";
 import { Vector2 } from "../lib/Vector2";
 import { ENGINE_DEBUG_MODE } from "./Constants/Constants";
 import { TWEENDirection, TWEENFunctions } from "./HelperFunctions/TWEENFunctions";
@@ -155,21 +154,9 @@ export class HelperFunctions {
         return (typeof p === 'object' && typeof p.then === 'function');
     }
 
-    public static stopAllSoundsOfId(id: string): void {
-        try {
-            AudioSingleton.stopAllSoundsOfId(id);
-        } catch(err) {
-            console.warn(err);
-        }
-    }
-
-    public static playSound_s(id: string, options?: { [key: string]: any }): Promise<string> {
-        return AudioSingleton.playSound(id, options);
-    }
-
-    public static playSound(id: string, options?: { [key: string]: any }): Promise<string> {
-        return AudioSingleton.playSound(id, options);
-    }
+    // playSound, playSound_s and stopAllSoundsOfId used to be here. They are on
+    // AudioSingleton (imported from whiskerweb): this class is used by every game, and
+    // reaching the sound library from it put that library in every game's bundle.
 
     public static getDirectionFromOffset(_offset: IVector2): DIRECTION {
         const axis = _offset.x > _offset.y ? "x" : "y";

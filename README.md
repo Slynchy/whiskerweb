@@ -13,7 +13,7 @@ A TypeScript ECS framework built on-top of PixiJS v8 for interactive 2D and 3D W
 
 - Always-used dependencies:
   - [PixiJS v8](https://pixijs.io/) (8.23 or later)
-  - [PixiJS 3D](https://github.com/pixijs/3d) (`@pixi/3d`, currently in open beta, so its API can still change between releases)
+  - [PixiJS 3D](https://github.com/pixijs/3d) (`@pixi/3d`, currently in open beta, so its API can still change between releases. It is pinned to an exact version, 0.1.0, for that reason: move it on deliberately, and re-read [docs/pixi3d-notes.md](docs/pixi3d-notes.md) when you do)
 - Optional/treeshakeable dependencies:
   - [CapacitorJS](https://capacitorjs.com/)
   - [Firebase](https://firebase.google.com/)
@@ -64,10 +64,40 @@ main();
 
 ### Notes
 - Do not install PIXI via npm; instead, import the PIXI exports from `whiskerweb` directly.
-  - The same goes for PixiJS 3D: the common classes (`View3D`, `Mesh3D`, `Model3D`, `Material3D`, `Vector3`, ...) are exported by name, and the complete APIs are available as the `PIXI3D` (`@pixi/3d`) and `PIXI3DExtras` (`@pixi/3d/extras`) namespaces.
+  - The same goes for PixiJS 3D: the common classes (`View3D`, `Mesh3D`, `Model3D`, `Material3D`, `Vector3`, ...) are exported by name, and the complete APIs are available as the `PIXI3D` (`@pixi/3d`) and `PIXI3DExtras` (`@pixi/3d/extras`) namespaces. Prefer the names: reaching anything through a namespace makes the bundler keep the whole library (see [Keeping the download small](#keeping-the-download-small)).
 - `@pixi/3d` ships ES modules with a package `exports` map, so projects using TypeScript need TypeScript 5+ and `"moduleResolution": "bundler"`.
 - `HelperFunctions` is a class of useful static functions for development, from older versions of the framework.
   - `Helpers` is the newer home for helper functions, and is a namespace for helper functions.
+
+## Building a game
+
+The build is part of the framework, in `build/`, so that every game made from the template shares one copy of it. A game's `esbuild.config.js` holds only its settings and hands them to `build/project.js`, which documents each of them:
+
+```js
+const path = require("path");
+const framework = require("./whiskerweb.paths");
+const { createProject } = require(path.join(framework.root, "build", "project.js"));
+
+const project = createProject({ root: __dirname, framework, port: 8080, trim: TRIM });
+module.exports = project;
+if (require.main === module) project.run();
+```
+
+| Command (template) | What it does |
+|---|---|
+| `npm start` | Development: rebuilds on change, serves `.dev/` on the first free port, reloads the browser |
+| `npm run build` | Production build into `dist/`: `bundle.js`, `index.html` and the assets folder |
+| `npm run build:playable` | Production build as one file, `dist/index.html`, as playable-ad networks ask for: the script is inlined into the page and the assets are carried inside the script |
+| `npm run analyze` | What the minified script is made of, by package (`-- pixi.js` for one package by folder, `-- --single-file` to count embedded assets) |
+
+A game that is only ever a playable sets `singleFile: true`, so that `npm run build` makes the single file, and `maxBytes` to fail the build when the file outgrows the network's limit.
+
+Assets reach a game in two ways, and both work in every kind of build:
+
+- **Loaded by path** from the assets folder (`path: "models/fox.glb"` in `loadAssets`). The folder is copied beside the script and its files are fetched when the game runs. In a single-file build every file in the folder is embedded instead, used or not, and `loadAssets` finds them there; a path that is not among them is an error saying so. Only what goes through `loadAssets` is found this way, and a file that pulls in others by address (a `.gltf` with separate buffers, a sprite sheet and its image) cannot work from inside one file.
+- **Imported by name** (`import fox from "../assets/models/fox.glb"`, then `path: fox`). The file is embedded in the script in every build, and only if the game uses it, which is the way to keep a playable small. The import gives an `IEmbeddedAsset` (`bytes`, `url`, `type`, `size`); TypeScript knows that from `build/types`, which the template's `tsconfig.json` lists under `typeRoots`. `build/manifest.js` can write the imports for whole folders (`manifest` in the settings, then `node esbuild.config.js --manifest`).
+
+The other pieces in `build/` are `trim.js` and `embed.js`, described under [Keeping the download small](#keeping-the-download-small).
 
 ## 3D
 
@@ -152,6 +182,33 @@ On the engine: `getModel(key)`, `hasModel(key)`, `getEnvironment(key)`, `unloadA
 
 `Helpers.isMobile()` tells you when you are on a phone or tablet, for choosing lighter settings: after resolution, the next most expensive things are post-processing effects such as bloom, then shadows (`shadowQuality`, the number of `cascades`, and how many objects cast them).
 
+Measure rather than guess: `showRenderStats: true` in the config puts the frame time, draw calls, triangles, texture uploads and render-target binds in a corner of the page (`ENGINE.renderStats.sample` has the same numbers for a log or a test). A desktop holds 60 fps long after a phone has given up, so the counts are what to watch. What the 3D library does that costs more than it looks like on WebGL, and what to do about each, is written up in [docs/pixi3d-notes.md](docs/pixi3d-notes.md).
+
+Some of the cost is better removed from the assets than from the code. The template's `tools/` folder has three offline Python tools for that (its `README.md` explains each): `simplify_mesh.py` cuts a model's triangles, `bake_shadows.py` turns the shadows of scenery that never moves into a mask the ground's shader reads, and `bake_vertex_animation.py` stores a skinned character's animation in a texture so that a crowd of it is drawn instanced, with no bones. `npm run analyze` there lists what the built bundle is made of.
+
+### Keeping the download small
+
+The libraries are most of a small game's code, and a bundler removes less of them than you would expect. `npm run analyze` in a game lists what the bundle is made of, by package, or by folder inside one (`npm run analyze -- pixi.js`). These decide most of it:
+
+- **Import by name.** `import { createLightingBit } from "whiskerweb"` costs what `createLightingBit` needs. `PIXI3D.createLightingBit` costs all of `@pixi/3d`, because a bundler cannot see which members of a re-exported namespace are read. The same goes for `PIXI3DExtras` and `Filters`. If a name you need is not exported, add it to the framework's `src/index.ts`.
+- **Leave out the backends and systems the game does not use.** Pixi and `@pixi/3d` load every renderer "on demand", which in a single-file build means all of them are included. The framework's `build/trim.js` is an esbuild plugin that removes them; a game's `esbuild.config.js` has its options in `TRIM`. `renderer: "webgl"` drops the WebGPU backend of both libraries and the 2D-canvas fallback (about 135 KB minified), and the game then runs on WebGL everywhere. `drop: ["accessibility", "dom", "filters"]` drops optional Pixi systems (about 35 KB), and `forbid: [...]` names packages that must not be in the bundle at all. Using something that was left out fails the build and points at the line: a filter of any kind, a `DOMContainer`, an `accessible` property, the WebGPU renderer. The one thing a build cannot see is a sprite used as a mask once filters are dropped; that stops with an error saying so when it is first drawn (masks drawn with `Graphics` are unaffected).
+- **Services are in a game only if it imports them.** The engine itself refers to no analytics, platform SDK or sound library; a game that wants one imports it from `whiskerweb` and hands it over, and a game that does not carries none of it (together they are about 470 KB minified):
+  - analytics: `analytics: [new GameAnalytics()]` or `analytics: [firebaseAnalytics()]` in the config (`firebaseAnalytics()` starts Firebase too);
+  - a platform: `gamePlatform: CapacitorSDK`, the class rather than a name;
+  - sound through `@pixi/sound`: `AudioSingleton.playSound(...)`.
+
+  The old spellings (`gamePlatform: "capacitor"`, `autoInitFirebase: true`, `HelperFunctions.playSound`, `ENGINE.initializeFirebaseAnalytics()`) no longer type-check, so a game that used them is told at build time; the first two also stop the engine at start-up with the replacement spelled out, for builds that skip the type-check.
+- **Embedded assets are packed, not base64.** A single-file build (a playable ad) carries its assets as text inside the script, as does any asset a game imports by name (see [Building a game](#building-a-game)). esbuild's own `dataurl` and `binary` loaders would write base64, a third larger than the file. The framework's `build/embed.js` plugin, which the build uses, does three things instead:
+  - it writes base 91, 23% larger than the file, and still nothing but printable ASCII;
+  - it deflates any file that shrinks (fonts by about 40%; images and audio are compressed already), and the page undoes it with a small inflate of its own, so nothing depends on what the browser provides;
+  - it packs models (`.glb`) to about a fifth of their size. Positions, normals and texture coordinates are rounded to a grid and stored as differences between neighbouring vertices, and the page rebuilds an ordinary GLB with the same layout, vertex order and float attributes, so code that reads a model's geometry is unaffected. The rounding is the one lossy step: `embedAssets({ models: { position: 14, normal: 9, uv: 12 } })` are the defaults (bits across each mesh's size, and per unit), at which a vertex moves by at most 1/8000 of its mesh's size; `models: false` keeps models exact, at about half their size. Skin weights, morph targets, animations and vertex colours are never rounded.
+
+  Every file is decoded again during the build, by the code the page will run, and compared; a difference fails the build. A game whose models are packed this way does not need the meshopt decoder (26 KB): `drop: ["meshopt"]` in `TRIM` leaves it out, and the build fails if a bundled model does need it.
+
+The framework itself is marked free of side effects (`"sideEffects": false` in its `package.json`), so the parts of it a game does not use are left out, along with whatever they alone needed from the libraries. Keep it true: a framework module must not do anything merely by being imported.
+
+What cannot be removed today, because the 3D library refers to it from code every game runs: its PBR material and image-based lighting (the glTF loader creates PBR materials), pointer picking, and the WGSL half of its shader sources. Those are written up as a request in [docs/pixi3d-notes.md](docs/pixi3d-notes.md).
+
 ### Writing a 3D component
 
 ```typescript
@@ -159,7 +216,8 @@ import { Component3D, System } from "whiskerweb";
 
 class SpinSystem extends System {
   public static onStep(_dt: number, component: SpinComponent): void {
-    component.parent.rotation.y += component.speed * (ENGINE.getTicker().deltaMS / 1000);
+    // 3D objects and systems are stepped in seconds
+    component.parent.rotation.y += component.speed * _dt;
   }
 }
 
@@ -178,6 +236,9 @@ class SpinComponent extends Component3D {
 - **Animation, particles and camera controllers run on the engine's ticker**, so they pause with the engine and while their object is inactive (`isActive(false)`).
 - **An HDR environment needs a filmic curve**: set `toneMapping: "aces"` (in the config's `view3d` or `scene.createView3D`) or bright areas clip to white.
 - **Transparent textures need `alphaMode: "blend"` or `"mask"`** on their material; the default `"opaque"` draws transparent texels black.
+- **3D is stepped in seconds.** `GameObject3D.onStep(_dt)` and the systems of 3D components are handed the frame's length in seconds (`ENGINE.deltaSeconds`). 2D `GameObject`s and their systems still get it in 60ths of a second (`ENGINE.deltaTime`), as they always have.
+- **A texture's wrap and filter are set where you fetch it**: `ENGINE.getTexture("sand", { wrap: "repeat", filter: "nearest" })`. The config's `scaleMode` is the default filter for everything loaded.
+- **A material with a shader of your own is a `ShaderMaterial3D<{ ...uniforms }>`**, which types its `data` after the uniforms your shader bits declare, so they are set without casts.
 - A `stepChildren = false` flag on a `GameObject3D` stops the scene looking for steppable objects beneath it, which is worth setting on the root of a very large static hierarchy.
 
 ### Project structure
@@ -193,6 +254,8 @@ class SpinComponent extends Component3D {
 * 3D - `./src/engine/GameObject3D.ts`, `./src/engine/Component3D.ts`, `./src/engine/Scene3DLayer.ts`, `./src/engine/Render3D/**/*`
   * The 3D game object and component base classes, the scene's 3D view, and the shared geometry / material helpers.
   * 3D components and systems live alongside the 2D ones, with `3D` in their names.
+* Build - `./build/**/*`
+  * The esbuild build every game shares (`project.js`), and its parts: `trim.js`, `embed.js`, `manifest.js`, and the type declarations for imported assets.
 * Engine - `./src/engine/Engine.ts`
   * Contains the main engine class.
   * Globally accessible with `ENGINE`.
