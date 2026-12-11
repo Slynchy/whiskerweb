@@ -1,16 +1,51 @@
 {
   "name": "whiskerweb",
-  "version": "0.7.0",
-  "description": "",
+  "version": "0.7.1",
+  "description": "A TypeScript game framework for the web, built on PixiJS, with 2D and 3D scenes and an esbuild-based game build",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Slynchy/whiskerweb.git"
+  },
   "main": "dist/index.js",
+  "module": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./firebase": {
+      "types": "./dist/firebase.d.ts",
+      "default": "./dist/firebase.js"
+    },
+    "./capacitor": {
+      "types": "./dist/capacitor.d.ts",
+      "default": "./dist/capacitor.js"
+    },
+    "./gameanalytics": {
+      "types": "./dist/gameanalytics.d.ts",
+      "default": "./dist/gameanalytics.js"
+    },
+    "./filters": {
+      "types": "./dist/filters.d.ts",
+      "default": "./dist/filters.js"
+    },
+    "./dist/*.js": "./dist/*.js",
+    "./dist/*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./build/*": "./build/*",
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "build"
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "prepack": "npm run build",
     "build-watch": "tsc --watch",
     "lint": "eslint ./src"
   },
