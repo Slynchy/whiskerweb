@@ -14,16 +14,24 @@ A TypeScript ECS framework built on-top of PixiJS v8 for interactive 2D and 3D W
 - Always-used dependencies:
   - [PixiJS v8](https://pixijs.io/) (8.23 or later)
   - [PixiJS 3D](https://github.com/pixijs/3d) (`@pixi/3d`, currently in open beta, so its API can still change between releases. It is pinned to an exact version, 0.1.0, for that reason: move it on deliberately, and re-read [docs/pixi3d-notes.md](docs/pixi3d-notes.md) when you do)
-- Optional/treeshakeable dependencies:
+- Optional dependencies, which are only in a game's bundle if the game imports them:
   - [CapacitorJS](https://capacitorjs.com/)
   - [Firebase](https://firebase.google.com/)
   - [GameAnalytics](https://gameanalytics.com/)
+  - [PixiJS Sound](https://pixijs.io/sound/docs/) (`@pixi/sound`)
   - [Pixi-Filters](https://pixijs.io/pixi-filters/docs/)
   - [Stats.js](https://github.com/mrdoob/stats.js)
   - [ESLint](https://eslint.org/)
 
 ## Getting started
-Simply clone `Slynchy/whiskerweb-template` and initialize git submodules to get started.
+Simply clone `Slynchy/whiskerweb-template` to get started. It carries this framework as a git submodule and compiles it from source, so there is nothing to build or link:
+```bash
+git clone https://github.com/Slynchy/whiskerweb-template.git
+cd whiskerweb-template
+npm run setup    # fetches the submodule and installs both sets of dependencies
+npm start        # dev server with live reload
+```
+See [Building a game](#building-a-game) for the other commands.
 
 Alternatively, you can install the module via npm:
 ```bash
